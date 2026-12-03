@@ -60,7 +60,7 @@ function exec(conn: Client, cmd: string): Promise<string> {
       stream.stderr.on('data', (d: Buffer) => { errOut += d.toString(); });
       stream.on('close', (code: number) =>
         code === 0
-          ? resolve(out.trim())
+          ? resolve(`${out}\n${errOut}`.trim())
           : reject(new Error(`команда завершилась с кодом ${code}: ${errOut.trim()}`)),
       );
     });
@@ -132,6 +132,28 @@ export function buildRelayConfig(p: {
   };
 }
 
+export function parseX25519(raw: string): { privateKey?: string; publicKey?: string; labels: string[] } {
+  const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  // Метки для сообщения об ошибке: только текст до двоеточия, без значений ключей
+  const labels = lines.map(l => (l.includes(':') ? l.split(':')[0].trim() : '[без метки]'));
+  const pick = (re: RegExp): string | undefined => {
+    for (const l of lines) {
+      const m = re.exec(l);
+      if (m) return m[m.length - 1];
+    }
+    return undefined;
+  };
+  let privateKey = pick(/private\s*key\s*:\s*(\S+)/i);
+  let publicKey = pick(/public\s*key\s*(\([^)]*\))?\s*:\s*(\S+)/i) ?? pick(/password\s*(\([^)]*\))?\s*:\s*(\S+)/i);
+  if (!privateKey || !publicKey) {
+    // Запасной вариант: ключи x25519 — base64url-строки длиной 43 символа
+    const tokens = raw.match(/[A-Za-z0-9_-]{43}/g) || [];
+    if (!privateKey) privateKey = tokens[0];
+    if (!publicKey) publicKey = tokens[1];
+  }
+  return { privateKey, publicKey, labels };
+}
+
 export class RelayService {
   static async provision(input: RelayProvisionInput): Promise<RelayProvisionResult> {
     const port = input.listenPort ?? 10443;
@@ -142,9 +164,10 @@ export class RelayService {
 
       // Разные версии xray печатают "PrivateKey"/"Password" или "Public key" — разбираем гибко
       const keysRaw = await exec(conn, 'xray x25519');
-      const privateKey = /private\s*key:\s*(\S+)/i.exec(keysRaw)?.[1];
-      const publicKey = /(public\s*key|password):\s*(\S+)/i.exec(keysRaw)?.[2];
-      if (!privateKey || !publicKey) throw new Error('не удалось разобрать вывод xray x25519');
+      const { privateKey, publicKey, labels } = parseX25519(keysRaw);
+      if (!privateKey || !publicKey) {
+        throw new Error(`не удалось разобрать вывод xray x25519 (метки: ${labels.join(', ') || 'нет'})`);
+      }
 
       const uuid = crypto.randomUUID();
       const shortId = crypto.randomBytes(8).toString('hex');
