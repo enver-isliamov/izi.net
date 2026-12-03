@@ -271,25 +271,21 @@ export class XUIService {
 
         // 1. Проверяем и задаем serverNames с незаблокированными в РФ доменами маскировки Google CDN и Яндекс
         const currentNames: string[] = Array.isArray(reality.serverNames) ? reality.serverNames : [];
-        const hasBlockedSni = currentNames.some(n => typeof n !== 'string' || n.includes('cloudflare') || n.trim() !== n);
-        if (hasBlockedSni || currentNames.length === 0 || !currentNames.includes('dl.google.com') || !currentNames.includes('docs.yandex.ru')) {
-          reality.serverNames = [
-            'dl.google.com',
-            'docs.yandex.ru',
-            'disk.yandex.ru',
-            'telemost.yandex.ru',
-            'swdist.apple.com',
-            'izinet.online',
-            'www.izinet.online'
-          ];
+        // Не перезаписываем рабочие SNI: меняем только пустой список или заведомо блокируемые имена
+        // (gateway.icloud.com, www.samsung.com, swdist.apple.com — см. docs/ANTI_PATTERNS.md №3)
+        const BLOCKED_SNI = ['gateway.icloud.com', 'swdist.apple.com', 'www.samsung.com', 'www.microsoft.com'];
+        const hasBlockedSni = currentNames.some(n => typeof n !== 'string' || n.trim() !== n || BLOCKED_SNI.includes(n));
+        if (hasBlockedSni || currentNames.length === 0) {
+          reality.serverNames = ['dl.google.com'];
           if (rs) rs.serverName = 'dl.google.com';
           changed = true;
-          fixed.push(`Inbound ${ib.id} (${network}): serverNames обновлен с добавлением docs.yandex.ru и dl.google.com`);
+          fixed.push(`Inbound ${ib.id} (${network}): serverNames приведен к dl.google.com`);
         }
 
-        // 2. target / dest
+        // 2. dest / target: задаем только если пусто или указан заблокированный маскировочный домен
         for (const k of ['dest', 'target']) {
-          if (!reality[k] || !String(reality[k]).includes('dl.google.com')) {
+          const v = String(reality[k] || '');
+          if (!v || BLOCKED_SNI.some(b => v.includes(b))) {
             reality[k] = 'dl.google.com:443';
             changed = true;
           }

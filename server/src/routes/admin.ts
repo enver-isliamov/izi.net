@@ -8,6 +8,7 @@ import { getXuiForServer } from '../services/xui.service';
 import { AwgService } from '../services/awg.service';
 import { MaintenanceService } from '../services/maintenance.service';
 import { parseVpnDevices, VpnDevice, getPublishedVlessPorts } from '../utils/vpn';
+import { RelayService } from '../services/relay.service';
 
 import { getRequestConfig } from '../utils/axios';
 import { restartContainer } from '../utils/docker';
@@ -453,6 +454,25 @@ router.post('/xui/setup-wireguard-inbound', adminOnly, async (_req: any, res) =>
     res.json({ success: true, results });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// Настройка relay по SSH. Пароль/ключ используются один раз и не сохраняются/не логируются.
+router.post('/relay/provision', adminOnly, async (req: any, res) => {
+  try {
+    const { ip, sshPort, username, password, privateKey, listenPort, sni, upstream } = req.body || {};
+    if (!ip || !/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip))) {
+      return res.status(400).json({ success: false, error: 'Некорректный IP' });
+    }
+    if (!password && !privateKey) {
+      return res.status(400).json({ success: false, error: 'Нужен пароль или SSH-ключ' });
+    }
+    const result = await RelayService.provision({
+      ip, sshPort, username, password, privateKey, listenPort, sni, upstream,
+    });
+    res.json({ success: true, ...result });
+  } catch (e: any) {
+    res.status(500).json({ success: false, error: e.message });
   }
 });
 
