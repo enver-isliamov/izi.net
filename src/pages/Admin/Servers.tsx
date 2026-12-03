@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { AdminNav } from '@/components/admin/AdminNav';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { PanelManagementSection } from '@/components/admin/PanelManagementSection';
+import { RelayProvisionSection } from '@/components/admin/RelayProvisionSection';
 
 export function AdminServersList() {
   const { session } = useAuth();
@@ -252,6 +253,8 @@ export function AdminServersList() {
 
       {/* 3x-ui Panel Version & 1-Click Update */}
       <PanelManagementSection />
+
+      <RelayProvisionSection />
 
       {/* Подключенные серверы Block */}
       <motion.div
