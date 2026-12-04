@@ -2285,7 +2285,7 @@ router.post('/system/git-update', adminOnly, async (_req, res) => {
     const isDocker = process.env.IS_DOCKER === 'true' || process.env.NODE_ENV === 'production';
 
     if (isDocker) {
-      const hostCmd = `nohup bash -c 'cd /opt/izinet && git fetch origin main 2>&1 && git reset --hard origin/main 2>&1 && bash update.sh 2>&1' > /opt/izinet/backups/git_update.log 2>&1 &`;
+      const hostCmd = `nohup bash /opt/izinet/scripts/update_status.sh >/dev/null 2>&1 &`;
       const containerCmd = `docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -u -n -i bash -c "${hostCmd}"`;
       try {
         exec(containerCmd);
@@ -2309,32 +2309,30 @@ router.post('/system/git-update', adminOnly, async (_req, res) => {
 
 router.get('/system/git-update/status', adminOnly, async (_req, res) => {
   try {
-    const potentialLogPaths = [
-      path.resolve(process.cwd(), 'backups/git_update.log'),
-      '/opt/izinet/backups/git_update.log'
-    ];
-
-    let logContent = '';
-    for (const p of potentialLogPaths) {
-      if (fs.existsSync(p)) {
-        logContent = fs.readFileSync(p, 'utf8');
-        break;
-      }
+    const dirs = [path.resolve(process.cwd(), 'backups'), '/opt/izinet/backups'];
+    let status: any = { state: 'idle', step: '', message: 'Обновление ещё не запускалось', commit: '', updatedAt: '' };
+    let logLines: string[] = [];
+    for (const d of dirs) {
+      const sp = path.join(d, 'update-status.json');
+      if (fs.existsSync(sp)) { try { status = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch {} }
+      const lp = path.join(d, 'git_update.log');
+      if (fs.existsSync(lp)) { logLines = fs.readFileSync(lp, 'utf8').split('\n').filter(l => l.trim()).slice(-60); }
+      if (fs.existsSync(sp) || fs.existsSync(lp)) break;
     }
-
-    const lines = logContent ? logContent.split('\n').filter(l => l.length > 0) : [];
-    const isCompleted = logContent.includes('ОБНОВЛЕНИЕ ЗАВЕРШЕНО') || logContent.includes('ОБНОВЛЕНИЕ ИЗ GITHUB УСПЕШНО ЗАВЕРШЕНО');
-    const hasError = logContent.toLowerCase().includes('fatal:') || logContent.toLowerCase().includes('error:');
-
     res.json({
       ok: true,
-      running: !isCompleted && lines.length > 0 && !hasError,
-      completed: isCompleted,
-      error: hasError,
-      logs: lines.slice(-100)
+      state: status.state,            // idle | running | done | failed
+      step: status.step,
+      message: status.message,        // человекочитаемый текст текущего шага или итога
+      commit: status.commit,
+      updatedAt: status.updatedAt,
+      running: status.state === 'running',
+      completed: status.state === 'done',
+      error: status.state === 'failed',
+      logs: logLines,
     });
   } catch (err: any) {
-    res.status(500).json({ error: err.message, logs: [] });
+    res.status(500).json({ error: err.message, state: 'failed', message: err.message, logs: [] });
   }
 });
 
