@@ -165,41 +165,36 @@ export default function AdminMaintenance() {
       if (data.ok) {
         toast.loading('Выполняется обновление из GitHub и пересборка контейнеров...', { id: 'git-update' });
         
-        let pollCount = 0;
+        const startedAt = Date.now();
         const pollInterval = setInterval(async () => {
-          pollCount++;
           try {
             const statusRes = await axios.get('/api/admin/system/git-update/status', {
               headers: { Authorization: `Bearer ${session?.access_token}` }
             });
-            
-            if (statusRes.data?.logs?.length) {
-              setGitUpdateLogs(statusRes.data.logs);
-            }
-
-            if (statusRes.data?.completed) {
+            const st = statusRes.data || {};
+            if (st.logs?.length) setGitUpdateLogs(st.logs);
+            if (st.state === 'running') {
+              toast.loading(st.message || 'Обновление выполняется…', { id: 'git-update' });
+            } else if (st.state === 'done') {
               clearInterval(pollInterval);
               setIsGitUpdating(false);
-              toast.success('🎉 Обновление из GitHub успешно завершено!', { id: 'git-update', duration: 8000 });
-              setSystemLogs(prev => [
-                ...prev,
-                `[Успех] Обновление из GitHub ветки main и перезапуск Docker завершены!`,
-                ...(statusRes.data.logs.slice(-6))
-              ]);
-            } else if (statusRes.data?.error) {
+              toast.success(`✅ ${st.message}`, { id: 'git-update', duration: 10000 });
+              setSystemLogs(prev => [...prev, `[Обновление] ${st.message}`]);
+            } else if (st.state === 'failed') {
               clearInterval(pollInterval);
               setIsGitUpdating(false);
-              toast.error('Процесс завершился с ошибками. Проверьте лог.', { id: 'git-update' });
+              toast.error(`❌ ${st.message}`, { id: 'git-update', duration: 15000 });
+              setSystemLogs(prev => [...prev, `[Ошибка обновления] ${st.message}`]);
             }
           } catch (pollErr) {
-            // В момент пересборки контейнер может кратковременно перезапускаться
+            // контейнер может кратко перезапускаться во время пересборки — это не ошибка
           }
-        }, 2500);
-
-        setTimeout(() => {
-          clearInterval(pollInterval);
-          setIsGitUpdating(false);
-        }, 300000);
+          if (Date.now() - startedAt > 15 * 60 * 1000) {
+            clearInterval(pollInterval);
+            setIsGitUpdating(false);
+            toast('Обновление идёт дольше 15 минут. Проверьте лог вручную.', { id: 'git-update' });
+          }
+        }, 3000);
       }
     } catch (e: any) {
       setIsGitUpdating(false);
