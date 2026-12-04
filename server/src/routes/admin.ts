@@ -472,7 +472,7 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
       ip, sshPort, username, password, privateKey, listenPort, sni, upstream,
     });
     await saveRelaySettings({
-      ip: result.ip, port: result.port, sni: result.sni,
+      ip: result.ip, port: 48390, sni: result.sni,
       publicKey: result.publicKey, shortId: result.shortId, uuid: result.uuid,
     });
     res.json({ success: true, ...result, subscriptionUpdated: true });
