@@ -23,6 +23,7 @@ export function RelayProvisionSection() {
     publicKey: 'Vd15GFt7w5wg0xESWVNO6rxlJqj8nKPGx_FGvC1yDAM',
     shortId: '5cb64dcd6d60c1',
     sni: 'dl.google.com',
+    flow: 'xtls-rprx-vision',
   });
 
   const set = (k: keyof typeof form, v: string) =>
@@ -31,6 +32,10 @@ export function RelayProvisionSection() {
   const submit = async () => {
     if (!form.ip || !form.password) {
       toast.error('Укажите IP и пароль');
+      return;
+    }
+    if (cascade && (!exit.host || !exit.port || !exit.uuid || !exit.publicKey || !exit.shortId || !exit.sni)) {
+      toast.error('Заполните host/port/uuid/publicKey/shortId/sni exit-инбаунда — без них каскад не поднимется');
       return;
     }
     if (!confirm('Relay получит новые ключи Reality. Старые клиентские профили перестанут работать до обновления подписки. Продолжить?')) return;
@@ -110,8 +115,19 @@ export function RelayProvisionSection() {
           <label className="text-xs text-zinc-400">SNI exit
             <input className={input} value={exit.sni} onChange={e => setExit({ ...exit, sni: e.target.value })} />
           </label>
+          <label className="text-xs text-zinc-400">flow клиента exit
+            <select className={input} value={exit.flow} onChange={e => setExit({ ...exit, flow: e.target.value })}>
+              <option value="xtls-rprx-vision">xtls-rprx-vision</option>
+              <option value="none">none (без flow)</option>
+            </select>
+          </label>
         </div>
       )}
+
+      <p className="text-xs text-zinc-400">
+        Значения exit берутся из его inbound (3x-ui → inbound → streamSettings.realitySettings):
+        publicKey, shortIds[0], serverNames[0] и flow клиента. Любое расхождение = Reality fallback и мёртвый каскад.
+      </p>
 
       <button
         onClick={submit}
