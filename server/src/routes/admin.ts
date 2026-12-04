@@ -9,7 +9,7 @@ import { AwgService } from '../services/awg.service';
 import { MaintenanceService } from '../services/maintenance.service';
 import { parseVpnDevices, VpnDevice, getPublishedVlessPorts } from '../utils/vpn';
 import { RelayService } from '../services/relay.service';
-import { saveRelaySettings } from '../utils/relay';
+import { saveRelaySettings, getRelaySettings } from '../utils/relay';
 
 import { getRequestConfig } from '../utils/axios';
 import { restartContainer } from '../utils/docker';
@@ -471,8 +471,10 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
     if (upstream && (!upstream.host || !upstream.port || !upstream.uuid || !upstream.publicKey || !upstream.shortId || !upstream.sni)) {
       return res.status(400).json({ success: false, error: 'Для каскада заполните host/port/uuid/publicKey/shortId/sni exit-инбаунда' });
     }
+    const prevRelay = await getRelaySettings();
     const result = await RelayService.provision({
       ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream,
+      reuseUuid: prevRelay?.uuid,
     });
     await saveRelaySettings({
       ip: result.ip, port: 48390 /* публичный порт: NAT → 22 → haproxy → 10443 */, sni: result.sni,
