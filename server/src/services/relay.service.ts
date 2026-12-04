@@ -174,15 +174,34 @@ export class RelayService {
         await exec(conn, `timeout 5 bash -c '</dev/tcp/${u.host}/${u.port}' 2>/dev/null || { echo "exit ${u.host}:${u.port} недоступен с relay" >&2; exit 3; }`);
       }
 
-      const keysRaw = await exec(conn, 'xray x25519');
-      const { privateKey, publicKey, labels } = parseX25519(keysRaw);
-      if (!privateKey || !publicKey) {
-        throw new Error(`не удалось разобрать вывод xray x25519 (метки: ${labels.join(', ') || 'нет'})`);
+      // Ключи и shortId берём из уже работающего конфига relay, если он есть.
+      // Тогда повторная настройка не меняет ссылку подписки (pbk/sid остаются прежними).
+      const existingRaw = await exec(conn,
+        `python3 -c "import json;c=json.load(open('${XRAY_CONFIG}'));ib=[i for i in c['inbounds'] if i.get('port')==${port}][0];rs=ib['streamSettings']['realitySettings'];print(json.dumps({'privateKey':rs.get('privateKey'),'shortId':(rs.get('shortIds') or [None])[0]}))" 2>/dev/null || echo '{}'`
+      ).catch(() => '{}');
+      let existing: { privateKey?: string; shortId?: string } = {};
+      try { existing = JSON.parse(existingRaw.trim().split('\n').pop() || '{}'); } catch { existing = {}; }
+
+      let privateKey: string;
+      let publicKey: string;
+      if (existing.privateKey && existing.shortId) {
+        privateKey = existing.privateKey;
+        const derived = parseX25519(await exec(conn, `xray x25519 -i ${privateKey}`));
+        if (!derived.publicKey) throw new Error('не удалось вычислить publicKey из текущего ключа relay');
+        publicKey = derived.publicKey;
+      } else {
+        const keysRaw = await exec(conn, 'xray x25519');
+        const parsed = parseX25519(keysRaw);
+        if (!parsed.privateKey || !parsed.publicKey) {
+          throw new Error(`не удалось разобрать вывод xray x25519 (метки: ${parsed.labels.join(', ') || 'нет'})`);
+        }
+        privateKey = parsed.privateKey;
+        publicKey = parsed.publicKey;
       }
 
       // UUID переиспользуем: иначе каждая настройка меняла бы его и ломала все подписки.
       const uuid = input.reuseUuid || crypto.randomUUID();
-      const shortId = crypto.randomBytes(8).toString('hex');
+      const shortId = existing.shortId || crypto.randomBytes(8).toString('hex');
       const cfg = buildRelayConfig({ privateKey, uuid, shortId, port, sni, listenHost: input.listenHost, upstream: input.upstream });
       const b64 = Buffer.from(JSON.stringify(cfg, null, 2)).toString('base64');
 
