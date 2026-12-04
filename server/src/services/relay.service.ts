@@ -183,6 +183,9 @@ export class RelayService {
         'sleep 2',
         'systemctl is-active xray',
       ].join(' && '));
+      // Проверка: клиент действительно в файле конфига (иначе подключения будут отвергаться)
+      const check = await exec(conn, `grep -c ${uuid} ${XRAY_CONFIG}`);
+      if (!/^[1-9]/.test(check.trim())) throw new Error('клиент не записан в конфиг relay');
 
       return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: !!input.upstream };
     } finally {
