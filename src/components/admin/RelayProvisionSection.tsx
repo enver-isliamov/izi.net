@@ -15,6 +15,15 @@ export function RelayProvisionSection() {
     sni: 'dl.google.com',
   });
   const [result, setResult] = useState<any>(null);
+  const [cascade, setCascade] = useState(true);
+  const [exit, setExit] = useState({
+    host: '89.125.17.44',
+    port: 2443,
+    uuid: '7e5e680d-c3fa-48d9-8e4e-1f2514ed3fb2',
+    publicKey: 'Vd15GFt7w5wg0xESWVNO6rxlJqj8nKPGx_FGvC1yDAM',
+    shortId: '5cb64dcd6d60c1',
+    sni: 'dl.google.com',
+  });
 
   const set = (k: keyof typeof form, v: string) =>
     setForm(f => ({ ...f, [k]: k === 'sshPort' || k === 'listenPort' ? Number(v) : v }));
@@ -28,7 +37,8 @@ export function RelayProvisionSection() {
     setBusy(true);
     setResult(null);
     try {
-      const { data } = await axios.post('/api/admin/relay/provision', form, {
+      const body = cascade ? { ...form, upstream: exit } : { ...form, upstream: null };
+      const { data } = await axios.post('/api/admin/relay/provision', body, {
         headers: { Authorization: `Bearer ${session?.access_token}` },
       });
       setResult(data);
@@ -74,6 +84,34 @@ export function RelayProvisionSection() {
           <input className={input} value={form.sni} onChange={e => set('sni', e.target.value)} />
         </label>
       </div>
+
+      <label className="flex items-center gap-2 text-sm text-zinc-200">
+        <input type="checkbox" checked={cascade} onChange={e => setCascade(e.target.checked)} />
+        Через Амстердам (каскад на exit 89.125.17.44)
+      </label>
+
+      {cascade && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label className="text-xs text-zinc-400">IP exit
+            <input className={input} value={exit.host} onChange={e => setExit({ ...exit, host: e.target.value })} />
+          </label>
+          <label className="text-xs text-zinc-400">Порт exit
+            <input className={input} type="number" value={exit.port} onChange={e => setExit({ ...exit, port: Number(e.target.value) })} />
+          </label>
+          <label className="text-xs text-zinc-400">UUID клиента relay-cascade
+            <input className={input} value={exit.uuid} onChange={e => setExit({ ...exit, uuid: e.target.value })} />
+          </label>
+          <label className="text-xs text-zinc-400">publicKey exit
+            <input className={input} value={exit.publicKey} onChange={e => setExit({ ...exit, publicKey: e.target.value })} />
+          </label>
+          <label className="text-xs text-zinc-400">shortId exit
+            <input className={input} value={exit.shortId} onChange={e => setExit({ ...exit, shortId: e.target.value })} />
+          </label>
+          <label className="text-xs text-zinc-400">SNI exit
+            <input className={input} value={exit.sni} onChange={e => setExit({ ...exit, sni: e.target.value })} />
+          </label>
+        </div>
+      )}
 
       <button
         onClick={submit}

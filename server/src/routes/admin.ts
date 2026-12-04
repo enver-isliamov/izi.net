@@ -9,6 +9,7 @@ import { AwgService } from '../services/awg.service';
 import { MaintenanceService } from '../services/maintenance.service';
 import { parseVpnDevices, VpnDevice, getPublishedVlessPorts } from '../utils/vpn';
 import { RelayService } from '../services/relay.service';
+import { saveRelaySettings } from '../utils/relay';
 
 import { getRequestConfig } from '../utils/axios';
 import { restartContainer } from '../utils/docker';
@@ -470,7 +471,11 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
     const result = await RelayService.provision({
       ip, sshPort, username, password, privateKey, listenPort, sni, upstream,
     });
-    res.json({ success: true, ...result });
+    await saveRelaySettings({
+      ip: result.ip, port: result.port, sni: result.sni,
+      publicKey: result.publicKey, shortId: result.shortId, uuid: result.uuid,
+    });
+    res.json({ success: true, ...result, subscriptionUpdated: true });
   } catch (e: any) {
     res.status(500).json({ success: false, error: e.message });
   }
