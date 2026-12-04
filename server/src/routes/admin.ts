@@ -2285,7 +2285,8 @@ router.post('/system/git-update', adminOnly, async (_req, res) => {
     const isDocker = process.env.IS_DOCKER === 'true' || process.env.NODE_ENV === 'production';
 
     if (isDocker) {
-      const hostCmd = `nohup bash /opt/izinet/scripts/update_status.sh >/dev/null 2>&1 &`;
+      // systemd-run: процесс живёт отдельным юнитом хоста и не умирает вместе с временным docker-контейнером nsenter
+      const hostCmd = `systemd-run --unit=izinet-update-${Date.now()} --collect --working-directory=/opt/izinet /bin/bash /opt/izinet/scripts/update_status.sh`;
       const containerCmd = `docker run --rm --privileged --pid=host alpine nsenter -t 1 -m -u -n -i bash -c "${hostCmd}"`;
       try {
         exec(containerCmd);
