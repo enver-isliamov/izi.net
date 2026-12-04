@@ -8,6 +8,7 @@ export interface RelayUpstream {
   publicKey: string;
   shortId: string;
   sni: string;
+  flow?: string; // 'xtls-rprx-vision' по умолчанию, 'none' если у клиента exit flow не задан
 }
 
 export interface RelayProvisionInput {
@@ -16,7 +17,8 @@ export interface RelayProvisionInput {
   username?: string;
   password?: string;   // используется один раз, не сохраняется
   privateKey?: string; // PEM, альтернатива паролю
-  listenPort?: number; // локальный порт inbound за haproxy, по умолчанию 10443
+  listenPort?: number; // ВНУТРЕННИЙ порт inbound за haproxy (НЕ публичный), по умолчанию 10443
+  listenHost?: string; // адрес bind, по умолчанию 127.0.0.1 — снаружи доступ через haproxy на VPS
   sni?: string;        // по умолчанию dl.google.com
   upstream?: RelayUpstream | null; // если задан — трафик уходит на exit (каскад)
 }
@@ -69,6 +71,7 @@ function exec(conn: Client, cmd: string): Promise<string> {
 
 export function buildRelayConfig(p: {
   privateKey: string; uuid: string; shortId: string; port: number; sni: string;
+  listenHost?: string;
   upstream?: RelayUpstream | null;
 }) {
   const outbounds: any[] = [
@@ -78,6 +81,7 @@ export function buildRelayConfig(p: {
   let routing: any = { rules: [] };
 
   if (p.upstream) {
+    const flow = p.upstream.flow === 'none' ? undefined : (p.upstream.flow ?? 'xtls-rprx-vision');
     outbounds.unshift({
       tag: 'cascade-exit',
       protocol: 'vless',
@@ -85,7 +89,7 @@ export function buildRelayConfig(p: {
         vnext: [{
           address: p.upstream.host,
           port: p.upstream.port,
-          users: [{ id: p.upstream.uuid, encryption: 'none', flow: 'xtls-rprx-vision' }],
+          users: [{ id: p.upstream.uuid, encryption: 'none', ...(flow ? { flow } : {}) }],
         }],
       },
       streamSettings: {
@@ -106,7 +110,8 @@ export function buildRelayConfig(p: {
     log: { loglevel: 'warning' },
     inbounds: [{
       tag: 'relay-in',
-      listen: '127.0.0.1',
+      // 127.0.0.1: снаружи relay доступен через NAT 48390 → sshd/haproxy → 127.0.0.1:10443
+      listen: p.listenHost ?? '127.0.0.1',
       port: p.port,
       protocol: 'vless',
       settings: {
@@ -162,6 +167,12 @@ export class RelayService {
     try {
       await exec(conn, 'command -v xray >/dev/null || { echo "xray не установлен" >&2; exit 2; }');
 
+      // Дешёвый preflight: мёртвый exit ловится до перезаписи рабочего конфига.
+      if (input.upstream) {
+        const u = input.upstream;
+        await exec(conn, `timeout 5 bash -c '</dev/tcp/${u.host}/${u.port}' 2>/dev/null || { echo "exit ${u.host}:${u.port} недоступен с relay" >&2; exit 3; }`);
+      }
+
       // Разные версии xray печатают "PrivateKey"/"Password" или "Public key" — разбираем гибко
       const keysRaw = await exec(conn, 'xray x25519');
       const { privateKey, publicKey, labels } = parseX25519(keysRaw);
@@ -171,7 +182,7 @@ export class RelayService {
 
       const uuid = crypto.randomUUID();
       const shortId = crypto.randomBytes(8).toString('hex');
-      const cfg = buildRelayConfig({ privateKey, uuid, shortId, port, sni, upstream: input.upstream });
+      const cfg = buildRelayConfig({ privateKey, uuid, shortId, port, sni, listenHost: input.listenHost, upstream: input.upstream });
       const b64 = Buffer.from(JSON.stringify(cfg, null, 2)).toString('base64');
 
       await exec(conn, [
@@ -182,6 +193,7 @@ export class RelayService {
         'systemctl restart xray',
         'sleep 2',
         'systemctl is-active xray',
+        `timeout 3 bash -c '</dev/tcp/127.0.0.1/${port}'`,
       ].join(' && '));
       // Проверка: клиент действительно в файле конфига (иначе подключения будут отвергаться)
       const check = await exec(conn, `grep -c ${uuid} ${XRAY_CONFIG}`);

@@ -461,18 +461,21 @@ router.post('/xui/setup-wireguard-inbound', adminOnly, async (_req: any, res) =>
 // Настройка relay по SSH. Пароль/ключ используются один раз и не сохраняются/не логируются.
 router.post('/relay/provision', adminOnly, async (req: any, res) => {
   try {
-    const { ip, sshPort, username, password, privateKey, listenPort, sni, upstream } = req.body || {};
+    const { ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream } = req.body || {};
     if (!ip || !/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip))) {
       return res.status(400).json({ success: false, error: 'Некорректный IP' });
     }
     if (!password && !privateKey) {
       return res.status(400).json({ success: false, error: 'Нужен пароль или SSH-ключ' });
     }
+    if (upstream && (!upstream.host || !upstream.port || !upstream.uuid || !upstream.publicKey || !upstream.shortId || !upstream.sni)) {
+      return res.status(400).json({ success: false, error: 'Для каскада заполните host/port/uuid/publicKey/shortId/sni exit-инбаунда' });
+    }
     const result = await RelayService.provision({
-      ip, sshPort, username, password, privateKey, listenPort, sni, upstream,
+      ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream,
     });
     await saveRelaySettings({
-      ip: result.ip, port: 48390, sni: result.sni,
+      ip: result.ip, port: 48390 /* публичный порт: NAT → 22 → haproxy → 10443 */, sni: result.sni,
       publicKey: result.publicKey, shortId: result.shortId, uuid: result.uuid,
     });
     res.json({ success: true, ...result, subscriptionUpdated: true });
