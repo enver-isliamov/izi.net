@@ -6,6 +6,7 @@ import { MaintenanceService } from '../services/maintenance.service';
 import { AwgService } from '../services/awg.service';
 import { BotService } from '../services/bot.service';
 import { authenticateUser } from '../utils/auth';
+import { getRelaySettings, buildRelayLink } from '../utils/relay';
 
 const router = Router();
 
@@ -402,7 +403,12 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
     // 1. Primary Direct IP links (Reality Microsoft/Samsung IP, Hysteria 2 IP, WS Direct IP)
     // 2. Secondary Direct links (Domain-based Reality, non-443 Reality, gRPC, XHTTP)
     // 3. Cloudflare CDN Fallback links (at the end so they do not cause healthcheck/balancer drops)
+    // 0. Relay Москва → Амстердам (общий профиль для всех пользователей, первым в списке)
+    const relayCfg = await getRelaySettings();
+    const relayLinks: string[] = relayCfg ? [buildRelayLink(relayCfg)] : [];
+
     const finalLinks: string[] = [
+      ...relayLinks,
       ...primaryDirectLinks,
       ...secondaryDirectLinks,
       ...fallbackCdnLinks

@@ -176,13 +176,16 @@ export class RelayService {
 
       await exec(conn, [
         `cp -a ${XRAY_CONFIG} ${XRAY_CONFIG}.bak.$(date +%s) 2>/dev/null || true`,
-        `echo ${b64} | base64 -d > ${XRAY_CONFIG}.new`,
-        `xray run -test -config ${XRAY_CONFIG}.new >/dev/null`,
-        `mv ${XRAY_CONFIG}.new ${XRAY_CONFIG}`,
+        `echo ${b64} | base64 -d > /usr/local/etc/xray/config.new.json`,
+        `xray run -test -config /usr/local/etc/xray/config.new.json >/dev/null`,
+        `mv /usr/local/etc/xray/config.new.json ${XRAY_CONFIG}`,
         'systemctl restart xray',
         'sleep 2',
         'systemctl is-active xray',
       ].join(' && '));
+      // Проверка: клиент действительно в файле конфига (иначе подключения будут отвергаться)
+      const check = await exec(conn, `grep -c ${uuid} ${XRAY_CONFIG}`);
+      if (!/^[1-9]/.test(check.trim())) throw new Error('клиент не записан в конфиг relay');
 
       return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: !!input.upstream };
     } finally {
