@@ -17,7 +17,7 @@ export async function getRelaySettings(): Promise<RelaySettings | null> {
     if (!data?.value) return null;
     const v = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
     if (!v?.ip || !v?.uuid || !v?.publicKey || !v?.shortId) return null;
-    return { ip: v.ip, port: Number(v.port) || 10443, sni: v.sni || 'dl.google.com', publicKey: v.publicKey, shortId: v.shortId, uuid: v.uuid };
+    return { ip: v.ip, port: Number(v.port) || 48390, sni: v.sni || 'dl.google.com', publicKey: v.publicKey, shortId: v.shortId, uuid: v.uuid };
   } catch {
     return null;
   }
