@@ -231,7 +231,40 @@ export class RelayService {
         throw new Error(`relay не прошёл проверку и возвращён к прежнему конфигу: ${e.message}`);
       }
 
-      return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: !!input.upstream, checks } as any;
+      // Проверка каскада end-to-end: временный xray-клиент идёт через relay-in → cascade-exit и
+      // запрашивает внешний URL. Если exit не отвечает — relay переводится в прямой режим,
+      // чтобы VPN работал (через relay), а не висел в «NO AVAILABLE PROXIES».
+      let cascadeOk = !input.upstream;
+      let cascadeError: string | undefined;
+      if (input.upstream) {
+        const probe = {
+          log: { loglevel: 'warning' },
+          inbounds: [{ listen: '127.0.0.1', port: 18081, protocol: 'socks', settings: { udp: false } }],
+          outbounds: [{
+            protocol: 'vless',
+            settings: { vnext: [{ address: '127.0.0.1', port, users: [{ id: uuid, encryption: 'none', flow: 'xtls-rprx-vision' }] }] },
+            streamSettings: { network: 'tcp', security: 'reality', realitySettings: { serverName: sni, fingerprint: 'chrome', publicKey, shortId } },
+          }],
+        };
+        const probeB64 = Buffer.from(JSON.stringify(probe)).toString('base64');
+        const probeOut = await exec(conn,
+          `P=/root/cascade_probe.json; echo ${probeB64} | base64 -d > $P; xray run -c $P >/tmp/cascade_probe.log 2>&1 & PID=$!; sleep 2; ` +
+          `CODE=$(curl -s -o /dev/null -w '%{http_code}' -m 12 --socks5-hostname 127.0.0.1:18081 https://www.gstatic.com/generate_204); ` +
+          `kill $PID 2>/dev/null; rm -f $P; echo CODE=$CODE`
+        ).catch((e: any) => `CODE=error ${e.message}`);
+        cascadeOk = /CODE=204/.test(probeOut);
+        if (!cascadeOk) {
+          cascadeError = 'exit не отвечает на проверку каскада; relay переведён в прямой режим (VPN работает через relay). Проверьте inbound exit: enable, flow клиента, shortId, publicKey.';
+          const directCfg = buildRelayConfig({ privateKey, uuid, shortId, port, sni, listenHost: input.listenHost, upstream: null });
+          const dB64 = Buffer.from(JSON.stringify(directCfg, null, 2)).toString('base64');
+          await exec(conn,
+            `echo ${dB64} | base64 -d > ${XRAY_CONFIG}.direct.json && xray run -test -config ${XRAY_CONFIG}.direct.json >/dev/null && ` +
+            `mv ${XRAY_CONFIG}.direct.json ${XRAY_CONFIG} && systemctl restart xray && sleep 2 && systemctl is-active xray`
+          );
+        }
+      }
+
+      return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: cascadeOk && !!input.upstream, cascadeRequested: !!input.upstream, cascadeError, checks } as any;
     } finally {
       conn.end();
     }
