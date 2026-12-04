@@ -21,6 +21,7 @@ export interface RelayProvisionInput {
   listenHost?: string; // адрес bind, по умолчанию 127.0.0.1 — снаружи доступ через haproxy на VPS
   sni?: string;        // по умолчанию dl.google.com
   upstream?: RelayUpstream | null; // если задан — трафик уходит на exit (каскад)
+  reuseUuid?: string;  // UUID общего клиента: передаётся, чтобы подписки пользователей не ломались
 }
 
 export interface RelayProvisionResult {
@@ -167,39 +168,51 @@ export class RelayService {
     try {
       await exec(conn, 'command -v xray >/dev/null || { echo "xray не установлен" >&2; exit 2; }');
 
-      // Дешёвый preflight: мёртвый exit ловится до перезаписи рабочего конфига.
+      // Preflight: недоступный exit ловится до того, как трогаем рабочий конфиг.
       if (input.upstream) {
         const u = input.upstream;
         await exec(conn, `timeout 5 bash -c '</dev/tcp/${u.host}/${u.port}' 2>/dev/null || { echo "exit ${u.host}:${u.port} недоступен с relay" >&2; exit 3; }`);
       }
 
-      // Разные версии xray печатают "PrivateKey"/"Password" или "Public key" — разбираем гибко
       const keysRaw = await exec(conn, 'xray x25519');
       const { privateKey, publicKey, labels } = parseX25519(keysRaw);
       if (!privateKey || !publicKey) {
         throw new Error(`не удалось разобрать вывод xray x25519 (метки: ${labels.join(', ') || 'нет'})`);
       }
 
-      const uuid = crypto.randomUUID();
+      // UUID переиспользуем: иначе каждая настройка меняла бы его и ломала все подписки.
+      const uuid = input.reuseUuid || crypto.randomUUID();
       const shortId = crypto.randomBytes(8).toString('hex');
       const cfg = buildRelayConfig({ privateKey, uuid, shortId, port, sni, listenHost: input.listenHost, upstream: input.upstream });
       const b64 = Buffer.from(JSON.stringify(cfg, null, 2)).toString('base64');
 
-      await exec(conn, [
-        `cp -a ${XRAY_CONFIG} ${XRAY_CONFIG}.bak.$(date +%s) 2>/dev/null || true`,
-        `echo ${b64} | base64 -d > /usr/local/etc/xray/config.new.json`,
-        `xray run -test -config /usr/local/etc/xray/config.new.json >/dev/null`,
-        `mv /usr/local/etc/xray/config.new.json ${XRAY_CONFIG}`,
-        'systemctl restart xray',
-        'sleep 2',
-        'systemctl is-active xray',
-        `timeout 3 bash -c '</dev/tcp/127.0.0.1/${port}'`,
-      ].join(' && '));
-      // Проверка: клиент действительно в файле конфига (иначе подключения будут отвергаться)
-      const check = await exec(conn, `grep -c ${uuid} ${XRAY_CONFIG}`);
-      if (!/^[1-9]/.test(check.trim())) throw new Error('клиент не записан в конфиг relay');
+      // Резервная копия под известным именем — нужна для отката.
+      const bak = `${XRAY_CONFIG}.bak.${Date.now()}`;
+      const newCfg = `${XRAY_CONFIG}.new.json`;
+      await exec(conn, `cp -a ${XRAY_CONFIG} ${bak} 2>/dev/null || true`);
+      await exec(conn, `echo ${b64} | base64 -d > ${newCfg} && xray run -test -config ${newCfg} >/dev/null`);
+      await exec(conn, `mv ${newCfg} ${XRAY_CONFIG} && systemctl restart xray && sleep 2`);
 
-      return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: !!input.upstream };
+      // Проверки после перезапуска. Любая неудача — откат к бэкапу, а не «тихо сломанный relay».
+      const checks = {
+        xrayActive: false,
+        clientInConfig: false,
+        localPortOpen: false,
+      };
+      try {
+        checks.xrayActive = (await exec(conn, 'systemctl is-active xray')).trim() === 'active';
+        checks.clientInConfig = /^[1-9]/.test((await exec(conn, `grep -c ${uuid} ${XRAY_CONFIG} || true`)).trim());
+        await exec(conn, `timeout 3 bash -c '</dev/tcp/127.0.0.1/${port}'`);
+        checks.localPortOpen = true;
+        if (!checks.xrayActive || !checks.clientInConfig || !checks.localPortOpen) {
+          throw new Error(`проверки не пройдены: ${JSON.stringify(checks)}`);
+        }
+      } catch (e: any) {
+        await exec(conn, `if [ -f ${bak} ]; then cp -a ${bak} ${XRAY_CONFIG} && systemctl restart xray; fi; true`).catch(() => {});
+        throw new Error(`relay не прошёл проверку и возвращён к прежнему конфигу: ${e.message}`);
+      }
+
+      return { ip: input.ip, port, sni, uuid, publicKey, shortId, cascade: !!input.upstream, checks } as any;
     } finally {
       conn.end();
     }
