@@ -66,7 +66,7 @@ def supabase_get(env, path):
 def get_relay_settings(env):
     """Общий UUID и IP relay из настроек, которые пишет «Настроить relay»."""
     key = urllib.parse.quote(RELAY_SETTINGS_KEY, safe='')
-    rows = supabase_get(env, f'settings?select=value&key={key}')
+    rows = supabase_get(env, f'settings?select=value&key=eq.{key}')
     if not rows:
         return None
     value = rows[0].get('value')
