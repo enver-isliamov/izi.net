@@ -6,6 +6,6 @@ OnFailure=izinet-alert@izinet-relay-sync.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/flock -n /var/lock/izinet-relay-sync.lock /usr/bin/python3 /opt/izinet/scripts/sync_relay_clients.py
+ExecStart=/usr/bin/python3 /opt/izinet/scripts/sync_relay_clients.py
 StandardOutput=append:/var/log/izinet/sync_relay.log
 StandardError=append:/var/log/izinet/sync_relay.log

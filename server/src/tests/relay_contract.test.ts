@@ -64,7 +64,7 @@ test('deploy: systemd timer и install-скрипт relay sync на месте',
   }
   const service = read('deploy/relay-sync/izinet-relay-sync.service');
   assert.ok(service.includes('sync_relay_clients.py'), 'service не запускает sync');
-  assert.ok(service.includes('flock'), 'service без flock');
+  assert.ok(!service.includes('/usr/bin/flock'), 'service не должен дублировать flock (Python уже блокирует)');
   const update = read('update.sh');
   assert.ok(update.includes('deploy/relay-sync/install.sh'), 'update.sh не устанавливает timer');
   assert.ok(update.includes('deploy/relay-tunnel/install.sh'), 'update.sh не устанавливает SSH-туннель');
