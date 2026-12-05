@@ -7,9 +7,15 @@ export interface RelaySettings {
   publicKey: string;
   shortId: string;
   uuid: string;
+  /** Результат последней проверки каскада. undefined — старые настройки, считаем рабочими. */
+  cascade?: boolean;
+  cascadeError?: string;
+  lastProbeAt?: string;
+  exitHost?: string;
+  exitPort?: number;
 }
 
-const KEY = 'RELAY_CASCADE';
+const KEY = '***';
 
 export async function getRelaySettings(): Promise<RelaySettings | null> {
   try {
@@ -17,7 +23,19 @@ export async function getRelaySettings(): Promise<RelaySettings | null> {
     if (!data?.value) return null;
     const v = typeof data.value === 'string' ? JSON.parse(data.value) : data.value;
     if (!v?.ip || !v?.uuid || !v?.publicKey || !v?.shortId) return null;
-    return { ip: v.ip, port: Number(v.port) || 48390, sni: v.sni || 'dl.google.com', publicKey: v.publicKey, shortId: v.shortId, uuid: v.uuid };
+    return {
+      ip: v.ip,
+      port: Number(v.port) || 48390,
+      sni: v.sni || 'dl.google.com',
+      publicKey: v.publicKey,
+      shortId: v.shortId,
+      uuid: v.uuid,
+      cascade: v.cascade !== false,
+      cascadeError: v.cascadeError,
+      lastProbeAt: v.lastProbeAt,
+      exitHost: v.exitHost,
+      exitPort: Number(v.exitPort) || undefined,
+    };
   } catch {
     return null;
   }
@@ -41,4 +59,8 @@ export function buildRelayLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterd
     flow: 'xtls-rprx-vision',
   });
   return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
+}
+
+export function isRelayLinkUsable(s: RelaySettings | null): boolean {
+  return Boolean(s && s.cascade !== false && s.ip && s.uuid && s.publicKey && s.shortId);
 }

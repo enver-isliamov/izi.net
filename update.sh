@@ -195,6 +195,12 @@ if (( ! DRY_RUN )); then
     bash scripts/amneziawg/ensure_awg_nat.sh || warn "AWG NAT не применён; проверьте scripts/amneziawg/diagnose_awg.sh"
   fi
 
+  # Relay sync: systemd timer + JSON-лог. Идемпотентно, старый cron отключается.
+  if [[ -f deploy/relay-sync/install.sh ]]; then
+    log "Обновляю systemd timer синхронизации relay..."
+    bash deploy/relay-sync/install.sh || warn "Relay sync timer не установлен; проверьте deploy/relay-sync/README.md"
+  fi
+
   # WS Fallback: проверка активности службы Xray WS
   if systemctl is-active --quiet izinet-ws.service 2>/dev/null; then
     ok "Служба izinet-ws активна"

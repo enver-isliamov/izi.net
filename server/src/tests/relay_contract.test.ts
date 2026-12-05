@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8');
+
+test('relay UI: exit-параметры не захардкожены и читаются из 3x-ui', () => {
+  const ui = read('src/components/admin/RelayProvisionSection.tsx');
+  assert.ok(ui.includes('/api/admin/relay/exit-inbound'), 'UI не читает exit inbound через API');
+  assert.ok(!ui.includes('7e5e680d-c3fa-48d9-8e4e-1f2514ed3fb2'), 'в UI остался захардкоженный UUID exit');
+  assert.ok(!ui.includes('Vd15GFt7w5wg0xESWVNO6rxlJqj8nKPGx_FGvC1yDAM'), 'в UI остался захардкоженный publicKey exit');
+  assert.ok(!ui.includes('5cb64dcd6d60c1'), 'в UI остался захардкоженный shortId exit');
+});
+
+test('admin: есть endpoint exit-inbound и preflight EXIT_INBOUND_MISMATCH', () => {
+  const admin = read('server/src/routes/admin.ts');
+  assert.ok(admin.includes("router.get('/relay/exit-inbound'"), 'нет endpoint /relay/exit-inbound');
+  assert.ok(admin.includes('readExitInbound'), 'нет функции readExitInbound');
+  assert.ok(admin.includes('EXIT_INBOUND_MISMATCH'), 'нет preflight-сверки exit inbound');
+  assert.ok(admin.includes('validateUpstream'), 'provision не валидирует upstream');
+});
+
+test('relay service: стабильные ключи, keysSource, probeDetails и rollback', () => {
+  const relay = read('server/src/services/relay.service.ts');
+  assert.ok(relay.includes('deriveX25519PublicKey'), 'publicKey не выводится из privateKey');
+  assert.ok(relay.includes('RELAY_CONFIG_UNREADABLE'), 'нет отказа от тихой ротации ключей');
+  assert.ok(relay.includes('keysSource'), 'нет keysSource в результате');
+  assert.ok(relay.includes('probeDetails'), 'нет диагностики probe');
+  assert.ok(relay.includes('forceRotate'), 'нет явной ротации ключей');
+  assert.ok(relay.includes('classifyProbeError'), 'probe не классифицирует ошибку');
+});
+
+test('subscription: SNI не переписывается, relay-линк только при healthy cascade', () => {
+  const config = read('server/src/routes/config.ts');
+  assert.ok(!config.includes("'$1dl.google.com'"), 'подписка всё ещё переписывает SNI на dl.google.com');
+  assert.ok(!config.includes("'$1www.microsoft.com'"), 'подписка всё ещё генерирует microsoft SNI');
+  assert.ok(!config.includes("'$1www.samsung.com'"), 'подписка всё ещё генерирует samsung SNI');
+  assert.ok(!config.includes("'$1docs.yandex.ru'"), 'подписка всё ещё генерирует yandex SNI');
+  assert.ok(config.includes('isRelayLinkUsable'), 'relay-линк не проверяется на cascade health');
+  assert.ok(config.includes("profile-update-interval', '2'"), 'интервал обновления подписки не 2 часа');
+});
+
+test('sync relay: flock, обязательный relay_shared и abort без настроек', () => {
+  const sync = read('scripts/sync_relay_clients.py');
+  assert.ok(sync.includes('fcntl.flock'), 'нет блокировки sync');
+  assert.ok(sync.includes('relay_shared'), 'нет обязательного relay_shared');
+  assert.ok(sync.includes('RELAY_SETTINGS_KEY'), 'ключ настроек не вынесен в env');
+  assert.ok(sync.includes('sync.relay.abort'), 'нет abort при отсутствии настроек');
+});
+
+test('deploy: systemd timer и install-скрипт relay sync на месте', () => {
+  for (const file of [
+    'deploy/relay-sync/izinet-relay-sync.service',
+    'deploy/relay-sync/izinet-relay-sync.timer',
+    'deploy/relay-sync/izinet-alert@.service',
+    'deploy/relay-sync/install.sh',
+  ]) {
+    assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
+  }
+  const service = read('deploy/relay-sync/izinet-relay-sync.service');
+  assert.ok(service.includes('sync_relay_clients.py'), 'service не запускает sync');
+  assert.ok(service.includes('flock'), 'service без flock');
+  const update = read('update.sh');
+  assert.ok(update.includes('deploy/relay-sync/install.sh'), 'update.sh не устанавливает timer');
+});
