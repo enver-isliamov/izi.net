@@ -1,0 +1,11 @@
+[Unit]
+Description=izinet relay client sync (Moscow relay)
+After=network-online.target
+Wants=network-online.target
+OnFailure=izinet-alert@izinet-relay-sync.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /var/lock/izinet-relay-sync.lock /usr/bin/python3 /opt/izinet/scripts/sync_relay_clients.py
+StandardOutput=append:/var/log/izinet/sync_relay.log
+StandardError=append:/var/log/izinet/sync_relay.log

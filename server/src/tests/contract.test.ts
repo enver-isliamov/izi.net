@@ -57,13 +57,21 @@ test('настройки панели читаются через /panel/api/set
   assert.ok(xuiSrc.includes('/panel/api/setting/update'), 'нет вызова /panel/api/setting/update');
 });
 
-test('compose публикует порты всех инбаундов', () => {
-  for (const port of ['443', '2088', '2443', '22053', '2087']) {
+test('compose публикует порты всех инбаундов (443 — через loopback/stream)', () => {
+  // 443 намеренно не публикуется напрямую: публичный вход обслуживает
+  // host-level stream/haproxy, а контейнер слушает 127.0.0.1:7443.
+  const port443Published = compose.includes('"443:443"') || compose.includes('"127.0.0.1:7443:443"');
+  assert.ok(port443Published, 'docker-compose.yml не публикует 443 ни напрямую, ни через loopback 7443');
+
+  for (const port of ['2088', '2443', '22053', '2087']) {
     assert.ok(
       compose.includes(`"${port}:${port}"`),
       `docker-compose.yml не публикует порт ${port} — инбаунд будет недоступен снаружи`
     );
   }
+
+  const hostNginx = fs.readFileSync(path.join(root, 'nginx-host.conf'), 'utf8');
+  assert.ok(hostNginx.includes('listen 3443 ssl'), 'nginx-host.conf не содержит Reality fallback на 3443');
 });
 
 test('интервал цикла обслуживания настраивается через env', () => {

@@ -1,0 +1,6 @@
+[Unit]
+Description=izinet failure alert for %i
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'logger -t izinet-alert "unit %i failed"; journalctl -u %i.service -n 50 --no-pager | logger -t izinet-alert'
