@@ -32,6 +32,7 @@ export function RelayProvisionSection() {
   const [exitInboundId, setExitInboundId] = useState('41');
   const [exitInfo, setExitInfo] = useState<any>(null);
   const [forceRotate, setForceRotate] = useState(false);
+  const [useTunnel, setUseTunnel] = useState(true);
   const [form, setForm] = useState({
     ip: '104.143.201.3',
     sshPort: 22,
@@ -77,8 +78,8 @@ export function RelayProvisionSection() {
         headers: authHeaders,
       });
       setExit({
-        host: data.host || '',
-        port: Number(data.port) || 2443,
+        host: useTunnel ? (data.tunnelHost || '127.0.0.1') : (data.host || ''),
+        port: useTunnel ? (Number(data.tunnelPort) || 2443) : (Number(data.port) || 2443),
         uuid: data.uuid || '',
         publicKey: data.publicKey || '',
         shortId: data.shortId || '',
@@ -119,7 +120,7 @@ export function RelayProvisionSection() {
       const body = cascade
         ? {
             ...form,
-            upstream: exit,
+            upstream: { ...exit, tunnel: useTunnel },
             exitServerId,
             exitInboundId: exitInboundId ? Number(exitInboundId) : undefined,
             forceRotate,
@@ -180,6 +181,22 @@ export function RelayProvisionSection() {
 
       {cascade && (
         <div className="space-y-3 rounded-lg border border-white/10 p-3">
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              checked={useTunnel}
+              onChange={e => {
+                const enabled = e.target.checked;
+                setUseTunnel(enabled);
+                setExit(prev => ({
+                  ...prev,
+                  host: enabled ? '127.0.0.1' : (exitInfo?.host || prev.host),
+                  port: enabled ? 2443 : (Number(exitInfo?.port) || prev.port),
+                }));
+              }}
+            />
+            Exit за SSH-туннелем (127.0.0.1:2443)
+          </label>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <label className={label}>Exit-сервер
               <select className={input} value={exitServerId} onChange={e => setExitServerId(e.target.value)}>
@@ -207,9 +224,15 @@ export function RelayProvisionSection() {
               <div>
                 Inbound: <span className="text-zinc-200">{exitInfo.inbound?.id} / :{exitInfo.inbound?.port}</span>
                 {' · '}publicKey: <span className="text-zinc-200">{exitInfo.publicKeySource || '—'}</span>
+                {' · '}header: <span className="text-zinc-200">{exitInfo.headerType || 'none'}</span>
               </div>
               {Array.isArray(exitInfo.warnings) && exitInfo.warnings.length > 0 && (
                 <div className="text-amber-300">{exitInfo.warnings.join('; ')}</div>
+              )}
+              {exitInfo.headerType === 'http' && (
+                <div className="text-amber-300">
+                  Reality+Vision не работает с tcpSettings.header.type=http. На exit нужен header.type=none.
+                </div>
               )}
             </div>
           )}

@@ -510,13 +510,22 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
           const expectedFlow = actual.flow || '';
           const gotFlow = upstream.flow === 'none' || !upstream.flow ? '' : String(upstream.flow);
           const mismatches: Record<string, { expected: unknown; got: unknown }> = {};
+          const isTunnel = Boolean(upstream.tunnel);
           const compare = (key: string, expected: unknown, got: unknown) => {
             if (String(expected ?? '').toLowerCase() !== String(got ?? '').toLowerCase()) {
               mismatches[key] = { expected, got };
             }
           };
-          compare('host', actual.host, upstream.host);
-          compare('port', actual.port, upstream.port);
+          if (!isTunnel) {
+            compare('host', actual.host, upstream.host);
+            compare('port', actual.port, upstream.port);
+          } else if (actual.headerType !== 'none') {
+            return res.status(400).json({
+              success: false,
+              error: 'EXIT_HEADER_HTTP: Reality+Vision требует tcpSettings.header.type=none. Запустите scripts/fix_exit_2443_header.py на exit или уберите HTTP-заголовок в 3x-ui.',
+              details: { headerType: actual.headerType },
+            });
+          }
           compare('uuid', actual.uuid, upstream.uuid);
           compare('publicKey', actual.publicKey, upstream.publicKey);
           compare('shortId', actual.shortId, upstream.shortId);
@@ -554,6 +563,7 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
       lastProbeAt: new Date().toISOString(),
       exitHost: upstream?.host,
       exitPort: upstream?.port,
+      tunnel: Boolean(upstream?.tunnel),
     });
     res.json({
       success: true,

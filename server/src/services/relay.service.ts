@@ -11,6 +11,7 @@ export interface RelayUpstream {
   shortId: string;
   sni: string;
   flow?: string; // 'xtls-rprx-vision' по умолчанию, 'none' если у клиента exit flow не задан
+  tunnel?: boolean; // exit доступен через reverse SSH tunnel на 127.0.0.1
 }
 
 export interface RelayProvisionInput {
@@ -49,6 +50,7 @@ export interface RelayProvisionResult {
   cascade: boolean;
   cascadeRequested: boolean;
   cascadeError?: string;
+  tunnel?: boolean;
   keysSource: 'existing' | 'generated' | 'explicit-rotate';
   checks: {
     xrayActive: boolean;
@@ -89,7 +91,11 @@ export function isUuid(value: unknown): boolean {
 
 export function validateUpstream(upstream: RelayUpstream): string[] {
   const errors: string[] = [];
-  if (!isValidHost(upstream.host)) errors.push('upstream.host: ожидается IPv4 или домен');
+  if (upstream.tunnel) {
+    if (String(upstream.host) !== '127.0.0.1') errors.push('upstream.host: для tunnel ожидается 127.0.0.1');
+  } else if (!isValidHost(upstream.host)) {
+    errors.push('upstream.host: ожидается IPv4 или домен');
+  }
   if (!isValidPort(upstream.port)) errors.push('upstream.port: ожидается 1..65535');
   if (!isUuid(upstream.uuid)) errors.push('upstream.uuid: ожидается UUID');
   if (!/^[A-Za-z0-9_-]{43}$/.test(String(upstream.publicKey || ''))) {
@@ -486,6 +492,7 @@ export class RelayService {
         ip: input.ip, port, sni, uuid, publicKey, shortId,
         cascade: cascadeOk && !!input.upstream,
         cascadeRequested: !!input.upstream,
+        tunnel: Boolean(input.upstream?.tunnel),
         cascadeError,
         keysSource,
         checks,

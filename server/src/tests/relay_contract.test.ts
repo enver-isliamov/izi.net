@@ -9,6 +9,7 @@ const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8');
 test('relay UI: exit-параметры не захардкожены и читаются из 3x-ui', () => {
   const ui = read('src/components/admin/RelayProvisionSection.tsx');
   assert.ok(ui.includes('/api/admin/relay/exit-inbound'), 'UI не читает exit inbound через API');
+  assert.ok(ui.includes('useTunnel'), 'UI не поддерживает режим SSH-туннеля');
   assert.ok(!ui.includes('7e5e680d-c3fa-48d9-8e4e-1f2514ed3fb2'), 'в UI остался захардкоженный UUID exit');
   assert.ok(!ui.includes('Vd15GFt7w5wg0xESWVNO6rxlJqj8nKPGx_FGvC1yDAM'), 'в UI остался захардкоженный publicKey exit');
   assert.ok(!ui.includes('5cb64dcd6d60c1'), 'в UI остался захардкоженный shortId exit');
@@ -19,6 +20,7 @@ test('admin: есть endpoint exit-inbound и preflight EXIT_INBOUND_MISMATCH',
   assert.ok(admin.includes("router.get('/relay/exit-inbound'"), 'нет endpoint /relay/exit-inbound');
   assert.ok(admin.includes('readExitInbound'), 'нет функции readExitInbound');
   assert.ok(admin.includes('EXIT_INBOUND_MISMATCH'), 'нет preflight-сверки exit inbound');
+  assert.ok(admin.includes('EXIT_HEADER_HTTP'), 'нет проверки Reality+Vision header.type');
   assert.ok(admin.includes('validateUpstream'), 'provision не валидирует upstream');
 });
 
@@ -47,6 +49,7 @@ test('sync relay: flock, обязательный relay_shared и abort без �
   assert.ok(sync.includes('fcntl.flock'), 'нет блокировки sync');
   assert.ok(sync.includes('relay_shared'), 'нет обязательного relay_shared');
   assert.ok(sync.includes('RELAY_SETTINGS_KEY'), 'ключ настроек не вынесен в env');
+  assert.ok(sync.includes("'RELAY_CASCADE'"), 'sync не использует реальный ключ RELAY_CASCADE');
   assert.ok(sync.includes('sync.relay.abort'), 'нет abort при отсутствии настроек');
 });
 
@@ -64,4 +67,26 @@ test('deploy: systemd timer и install-скрипт relay sync на месте',
   assert.ok(service.includes('flock'), 'service без flock');
   const update = read('update.sh');
   assert.ok(update.includes('deploy/relay-sync/install.sh'), 'update.sh не устанавливает timer');
+  assert.ok(update.includes('deploy/relay-tunnel/install.sh'), 'update.sh не устанавливает SSH-туннель');
+  assert.ok(update.includes('fix_exit_2443_header.py'), 'update.sh не нормализует header 2443');
+});
+
+test('settings key: реальный RELAY_CASCADE, а не редактированный ***', () => {
+  const relay = read('server/src/utils/relay.ts');
+  assert.ok(relay.includes("'RELAY_CASCADE'"), 'utils/relay.ts не использует RELAY_CASCADE');
+  assert.ok(!relay.includes("const KEY = '***'"), 'utils/relay.ts всё ещё использует key=***');
+});
+
+test('deploy: SSH-туннель exit -> relay на месте', () => {
+  for (const file of [
+    'deploy/relay-tunnel/izinet-relay-tunnel.service',
+    'deploy/relay-tunnel/install.sh',
+    'deploy/relay-tunnel/README.md',
+    'scripts/fix_exit_2443_header.py',
+  ]) {
+    assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
+  }
+  const service = read('deploy/relay-tunnel/izinet-relay-tunnel.service');
+  assert.ok(service.includes('127.0.0.1:2443:127.0.0.1:2443'), 'tunnel service неверный');
+  assert.ok(service.includes('Restart=always'), 'tunnel service без Restart=always');
 });

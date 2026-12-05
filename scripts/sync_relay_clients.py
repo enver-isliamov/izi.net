@@ -25,7 +25,7 @@ DEFAULT_RELAY_HOST = '104.143.201.3'
 ENV_FILE = '/opt/izinet/.env'
 XUI_DB = '/opt/izinet/xui-db/x-ui.db'
 LOCK_FILE = '/var/lock/izinet-relay-sync.lock'
-RELAY_SETTINGS_KEY = os.environ.get('RELAY_SETTINGS_KEY', '***')
+RELAY_SETTINGS_KEY = os.environ.get('RELAY_SETTINGS_KEY', 'RELAY_CASCADE')
 
 
 def log(event, level='info', **fields):

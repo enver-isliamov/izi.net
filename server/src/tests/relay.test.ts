@@ -76,6 +76,12 @@ test('validateUpstream: отклоняет shell-инъекции и мусор'
   assert.ok(errors.some((item) => item.includes('upstream.uuid')));
 });
 
+test('validateUpstream: tunnel допускает только 127.0.0.1', () => {
+  assert.deepEqual(validateUpstream({ ...upstream, host: '127.0.0.1', port: 2443, tunnel: true }), []);
+  const errors = validateUpstream({ ...upstream, host: '89.125.17.44', tunnel: true });
+  assert.ok(errors.some((item) => item.includes('127.0.0.1')));
+});
+
 test('isValidHost / isValidPort: границы', () => {
   assert.equal(isValidHost('89.125.17.44'), true);
   assert.equal(isValidHost('dl.google.com'), true);
@@ -157,4 +163,25 @@ test('mapExitInbound: паспорт exit с отсутствующим publicKe
   assert.equal(info.host, '89.125.17.44');
   assert.equal(info.port, 2443);
   assert.equal(info.clients.length, 3);
+  assert.equal(info.headerType, 'none');
+  assert.equal(info.tunnelHost, '127.0.0.1');
+  assert.equal(info.tunnelPort, 2443);
+});
+
+test('mapExitInbound: HTTP header на 2443 даёт предупреждение', () => {
+  const server = { id: 'exit-1', name: 'Amsterdam', ip: '89.125.17.44', public_host: '89.125.17.44' };
+  const inbound = {
+    id: 41,
+    port: 2443,
+    protocol: 'vless',
+    enable: true,
+    settings: JSON.stringify({ clients: [{ id: '7e5e680d-c3fa-48d9-8e4e-1f2514ed3fb2', email: 'relay-cascade', flow: 'xtls-rprx-vision', enable: true }] }),
+    streamSettings: JSON.stringify({
+      tcpSettings: { header: { type: 'http' } },
+      realitySettings: { serverNames: ['dl.google.com'], shortIds: ['5cb64dcd6d60c1'], privateKey: Buffer.alloc(32, 7).toString('base64url') },
+    }),
+  };
+  const info = mapExitInbound(server, inbound);
+  assert.equal(info.headerType, 'http');
+  assert.ok(info.warnings.some((item) => item.includes('header.type=http')));
 });

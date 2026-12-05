@@ -12,6 +12,9 @@ export type ExitInboundInfo = {
   shortId: string;
   sni: string;
   flow: string;
+  headerType: string;
+  tunnelHost: string;
+  tunnelPort: number;
   serverNames: string[];
   shortIds: string[];
   clients: Array<{ id: string; email: string; flow: string; enable: boolean }>;
@@ -41,6 +44,7 @@ export function mapExitInbound(server: any, inbound: any): ExitInboundInfo {
   const settings = parseMaybeObject(inbound.settings);
   const rs = stream.realitySettings || {};
   const inner = rs.settings || {};
+  const headerType = String(stream.tcpSettings?.header?.type || 'none').toLowerCase();
   const clients = Array.isArray(settings.clients) ? settings.clients : [];
 
   const relayClient =
@@ -73,6 +77,9 @@ export function mapExitInbound(server: any, inbound: any): ExitInboundInfo {
   if (!relayClient) warnings.push('не найден клиент relay-cascade — выберите inbound с нужным клиентом');
   if (!rs.serverNames?.length) warnings.push('serverNames пуст — Reality не сможет принять клиента');
   if (!rs.shortIds?.length) warnings.push('shortIds пуст — Reality не сможет принять клиента');
+  if (headerType === 'http') {
+    warnings.push('tcpSettings.header.type=http несовместим с Reality+Vision; нужен header.type=none (см. scripts/fix_exit_2443_header.py)');
+  }
 
   return {
     ok: true,
@@ -92,6 +99,9 @@ export function mapExitInbound(server: any, inbound: any): ExitInboundInfo {
     shortId: String((rs.shortIds || [])[0] || ''),
     sni: String((rs.serverNames || [])[0] || inner.serverName || ''),
     flow: String(relayClient?.flow || ''),
+    headerType,
+    tunnelHost: '127.0.0.1',
+    tunnelPort: 2443,
     serverNames: Array.isArray(rs.serverNames) ? rs.serverNames : [],
     shortIds: Array.isArray(rs.shortIds) ? rs.shortIds : [],
     clients: clients.map((client: any) => ({

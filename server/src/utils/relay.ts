@@ -13,9 +13,10 @@ export interface RelaySettings {
   lastProbeAt?: string;
   exitHost?: string;
   exitPort?: number;
+  tunnel?: boolean;
 }
 
-const KEY = '***';
+const KEY = process.env.RELAY_SETTINGS_KEY || 'RELAY_CASCADE';
 
 export async function getRelaySettings(): Promise<RelaySettings | null> {
   try {
@@ -35,6 +36,7 @@ export async function getRelaySettings(): Promise<RelaySettings | null> {
       lastProbeAt: v.lastProbeAt,
       exitHost: v.exitHost,
       exitPort: Number(v.exitPort) || undefined,
+      tunnel: Boolean(v.tunnel),
     };
   } catch {
     return null;

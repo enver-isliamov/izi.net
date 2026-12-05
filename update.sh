@@ -201,6 +201,18 @@ if (( ! DRY_RUN )); then
     bash deploy/relay-sync/install.sh || warn "Relay sync timer не установлен; проверьте deploy/relay-sync/README.md"
   fi
 
+  # Exit 2443: Reality + Vision несовместим с TCP HTTP header.
+  if [[ -f scripts/fix_exit_2443_header.py ]]; then
+    log "Проверяю tcpSettings.header.type на exit inbound 2443..."
+    python3 scripts/fix_exit_2443_header.py --restart || warn "Не удалось нормализовать header 2443; проверьте scripts/fix_exit_2443_header.py"
+  fi
+
+  # Reverse SSH tunnel exit -> relay: обход блокировки TLS на пути relay→exit.
+  if [[ -f deploy/relay-tunnel/install.sh ]]; then
+    log "Обновляю SSH-туннель exit → relay..."
+    bash deploy/relay-tunnel/install.sh || warn "Relay tunnel не установлен; проверьте deploy/relay-tunnel/README.md"
+  fi
+
   # WS Fallback: проверка активности службы Xray WS
   if systemctl is-active --quiet izinet-ws.service 2>/dev/null; then
     ok "Служба izinet-ws активна"
