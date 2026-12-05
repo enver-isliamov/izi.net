@@ -8,8 +8,9 @@ import { getXuiForServer } from '../services/xui.service';
 import { AwgService } from '../services/awg.service';
 import { MaintenanceService } from '../services/maintenance.service';
 import { parseVpnDevices, VpnDevice, getPublishedVlessPorts } from '../utils/vpn';
-import { RelayService } from '../services/relay.service';
+import { RelayService, isValidHost, isValidPort, validateUpstream } from '../services/relay.service';
 import { saveRelaySettings, getRelaySettings } from '../utils/relay';
+import { mapExitInbound, ExitInboundInfo } from '../utils/exitinbound';
 
 import { getRequestConfig } from '../utils/axios';
 import { restartContainer } from '../utils/docker';
@@ -458,29 +459,120 @@ router.post('/xui/setup-wireguard-inbound', adminOnly, async (_req: any, res) =>
   }
 });
 
+async function readExitInbound(serverId: string, inboundId?: number, port = 2443): Promise<ExitInboundInfo> {
+  const { instance, server } = await getXuiForServer(serverId);
+  const inbounds = await instance.getInbounds();
+  const inbound = inbounds.find((item: any) =>
+    inboundId ? Number(item.id) === Number(inboundId) : Number(item.port) === Number(port),
+  );
+  if (!inbound) throw new Error(`inbound ${inboundId || `:${port}`} не найден на ${server.name}`);
+
+  return mapExitInbound(server, inbound);
+}
+
+// Читает фактический inbound exit через 3x-ui API: единый источник для формы relay.
+router.get('/relay/exit-inbound', adminOnly, async (req: any, res) => {
+  try {
+    const serverId = String(req.query.serverId || '').trim();
+    if (!serverId) return res.status(400).json({ ok: false, error: 'serverId обязателен' });
+    const inboundId = req.query.inboundId ? Number(req.query.inboundId) : undefined;
+    const port = req.query.port ? Number(req.query.port) : 2443;
+    const info = await readExitInbound(serverId, inboundId, port);
+    res.json(info);
+  } catch (e: any) {
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
 // Настройка relay по SSH. Пароль/ключ используются один раз и не сохраняются/не логируются.
 router.post('/relay/provision', adminOnly, async (req: any, res) => {
   try {
-    const { ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream } = req.body || {};
-    if (!ip || !/^\d{1,3}(\.\d{1,3}){3}$/.test(String(ip))) {
-      return res.status(400).json({ success: false, error: 'Некорректный IP' });
+    const { ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream, exitServerId, exitInboundId, forceRotate } = req.body || {};
+    if (!isValidHost(ip)) {
+      return res.status(400).json({ success: false, error: 'Некорректный IP relay' });
     }
     if (!password && !privateKey) {
       return res.status(400).json({ success: false, error: 'Нужен пароль или SSH-ключ' });
     }
-    if (upstream && (!upstream.host || !upstream.port || !upstream.uuid || !upstream.publicKey || !upstream.shortId || !upstream.sni)) {
-      return res.status(400).json({ success: false, error: 'Для каскада заполните host/port/uuid/publicKey/shortId/sni exit-инбаунда' });
+    if (!isValidPort(listenPort ?? 10443)) {
+      return res.status(400).json({ success: false, error: 'listenPort: ожидается 1..65535' });
     }
+    if (upstream) {
+      const upstreamErrors = validateUpstream(upstream);
+      if (upstreamErrors.length) {
+        return res.status(400).json({ success: false, error: 'Некорректные параметры exit', details: upstreamErrors });
+      }
+
+      // Если админ выбрал exit-сервер и inbound — сверяем форму с фактическим конфигом.
+      if (exitServerId) {
+        try {
+          const actual = await readExitInbound(String(exitServerId), exitInboundId ? Number(exitInboundId) : undefined);
+          const expectedFlow = actual.flow || '';
+          const gotFlow = upstream.flow === 'none' || !upstream.flow ? '' : String(upstream.flow);
+          const mismatches: Record<string, { expected: unknown; got: unknown }> = {};
+          const isTunnel = Boolean(upstream.tunnel);
+          const compare = (key: string, expected: unknown, got: unknown) => {
+            if (String(expected ?? '').toLowerCase() !== String(got ?? '').toLowerCase()) {
+              mismatches[key] = { expected, got };
+            }
+          };
+          if (!isTunnel) {
+            compare('host', actual.host, upstream.host);
+            compare('port', actual.port, upstream.port);
+          } else if (actual.headerType !== 'none') {
+            return res.status(400).json({
+              success: false,
+              error: 'EXIT_HEADER_HTTP: Reality+Vision требует tcpSettings.header.type=none. Запустите scripts/fix_exit_2443_header.py на exit или уберите HTTP-заголовок в 3x-ui.',
+              details: { headerType: actual.headerType },
+            });
+          }
+          compare('uuid', actual.uuid, upstream.uuid);
+          compare('publicKey', actual.publicKey, upstream.publicKey);
+          compare('shortId', actual.shortId, upstream.shortId);
+          compare('sni', actual.sni, upstream.sni);
+          compare('flow', expectedFlow, gotFlow);
+          if (Object.keys(mismatches).length) {
+            return res.status(400).json({
+              success: false,
+              error: 'EXIT_INBOUND_MISMATCH: форма relay не совпадает с фактическим inbound exit',
+              details: mismatches,
+              exitInbound: actual,
+            });
+          }
+        } catch (e: any) {
+          return res.status(400).json({ success: false, error: `Не удалось прочитать exit inbound: ${e.message}` });
+        }
+      }
+    }
+
     const prevRelay = await getRelaySettings();
     const result = await RelayService.provision({
       ip, sshPort, username, password, privateKey, listenPort, listenHost, sni, upstream,
       reuseUuid: prevRelay?.uuid,
+      forceRotate: Boolean(forceRotate),
     });
     await saveRelaySettings({
-      ip: result.ip, port: 48390 /* публичный порт: NAT → 22 → haproxy → 10443 */, sni: result.sni,
-      publicKey: result.publicKey, shortId: result.shortId, uuid: result.uuid,
+      ip: result.ip,
+      port: 48390 /* публичный порт: NAT → 22 → haproxy → 10443 */,
+      sni: result.sni,
+      publicKey: result.publicKey,
+      shortId: result.shortId,
+      uuid: result.uuid,
+      cascade: result.cascade,
+      cascadeError: result.cascadeError,
+      lastProbeAt: new Date().toISOString(),
+      exitHost: upstream?.host,
+      exitPort: upstream?.port,
+      tunnel: Boolean(upstream?.tunnel),
     });
-    res.json({ success: true, ...result, subscriptionUpdated: true });
+    res.json({
+      success: true,
+      ...result,
+      subscriptionUpdated: true,
+      subscriptionNote: result.cascade
+        ? 'Подписка обновлена: relay-профиль рабочий'
+        : 'Relay работает в direct-режиме; relay-профиль помечен как нерабочий и не должен попадать первым в подписку',
+    });
   } catch (e: any) {
     res.status(500).json({ success: false, error: e.message });
   }

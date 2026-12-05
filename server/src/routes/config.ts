@@ -6,7 +6,7 @@ import { MaintenanceService } from '../services/maintenance.service';
 import { AwgService } from '../services/awg.service';
 import { BotService } from '../services/bot.service';
 import { authenticateUser } from '../utils/auth';
-import { getRelaySettings, buildRelayLink } from '../utils/relay';
+import { getRelaySettings, buildRelayLink, isRelayLinkUsable } from '../utils/relay';
 
 const router = Router();
 
@@ -256,17 +256,9 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
           // VLESS Reality device
           const collectedVless: string[] = [];
 
-          if (device.config) {
-            const lines = device.config.split('\n').map((l: string) => l.trim()).filter(Boolean);
-            for (const line of lines) {
-              if (line.startsWith('vless://')) {
-                collectedVless.push(line);
-              }
-            }
-          }
-
-          // If no VLESS links found in stored config, heal dynamically
-          if (collectedVless.length === 0 && activeServers.length > 0 && device.uuid && device.email) {
+          // Всегда собираем ссылки из живой панели: в БД могут быть старые pbk/sid/SNI.
+          // Stored config используем только как fallback, если панель недоступна.
+          if (activeServers.length > 0 && device.uuid && device.email) {
             for (const server of activeServers) {
               try {
                 const { instance, server: serverData } = await getXuiForServer(server.id);
@@ -290,85 +282,37 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
             }
           }
 
-          // Format each VLESS link with proper server name and heal outdated/blocked SNIs
-          for (let rawVless of collectedVless) {
+          if (collectedVless.length === 0 && device.config) {
+            const lines = device.config.split('\n').map((l: string) => l.trim()).filter(Boolean);
+            for (const line of lines) {
+              if (line.startsWith('vless://')) {
+                collectedVless.push(line);
+              }
+            }
+          }
+
+          // SNI не переписываем: Reality serverNames — это allowlist.
+          // Ссылка из getInboundLink уже содержит фактический SNI инбаунда.
+          // Вариант с другим SNI можно добавлять только если он есть в serverNames.
+          for (const rawVless of collectedVless) {
             const matchedServer = findMatchingServer(rawVless);
             const activeHost = matchedServer?.domain || matchedServer?.ip || 'vpn.izinet.online';
-
-            // Route node directly to VPS (vpn.izinet.online) to bypass Cloudflare CDN edge
             const targetHost = (activeHost && activeHost !== 'izinet.online') ? activeHost : 'vpn.izinet.online';
-            rawVless = rawVless.replace(/@[^:/?#]+:/, `@${targetHost}:`);
+            const normalized = rawVless.replace(/@[^:/?#]+:/, `@${targetHost}:`);
 
-            // Heal blocked/mismatched SNI in cached links to use unblocked Google CDN SNI
-            if (rawVless.includes('security=reality')) {
-              rawVless = rawVless
-                .replace(/([?&]sni=)[^&#]+/, '$1dl.google.com')
-                .replace(/([?&]host=)[^&#]+/, '$1dl.google.com');
-            }
-
-            const portMatch = rawVless.match(/:(\d+)\?/);
+            const portMatch = normalized.match(/:(\d+)\?/);
             const port = portMatch ? portMatch[1] : '';
-            const protoSuffix = rawVless.includes('type=grpc') ? 'gRPC' : (rawVless.includes('type=xhttp') ? 'XHTTP' : (port === '443' ? 'Reality' : `Reality_${port}`));
+            const protoSuffix = normalized.includes('type=grpc')
+              ? 'gRPC'
+              : (normalized.includes('type=xhttp') ? 'XHTTP' : (port === '443' ? 'Reality' : `Reality_${port}`));
             const serverBaseName = matchedServer?.name || 'OneD';
-
             const rawIp = matchedServer?.ip || '89.125.17.44';
             const serverIp = rawIp.replace(/^https?:\/\//, '').split(':')[0] || '89.125.17.44';
 
-            // Special handling for standard Port 443 Reality (best camouflage against TSPU DPI)
-            if (port === '443' && rawVless.includes('security=reality')) {
-              // 1. Microsoft camouflage (clean foreign CDN, passes TSPU without ASN mismatch)
-              const msVless = rawVless
-                .replace(/([?&]sni=)[^&#]+/, '$1www.microsoft.com')
-                .replace(/([?&]host=)[^&#]+/, '$1www.microsoft.com');
-              if (serverIp) {
-                const ipMsVless = msVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                primaryDirectLinks.push(ipMsVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, 'Reality_Microsoft_IP')}`));
-              }
-              secondaryDirectLinks.push(msVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, 'Reality_Microsoft')}`));
-
-              // 2. Samsung camouflage (clean foreign CDN, alternative TLS certificate)
-              const samsungVless = rawVless
-                .replace(/([?&]sni=)[^&#]+/, '$1www.samsung.com')
-                .replace(/([?&]host=)[^&#]+/, '$1www.samsung.com');
-              if (serverIp) {
-                const ipSamsungVless = samsungVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                primaryDirectLinks.push(ipSamsungVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, 'Reality_Samsung_IP')}`));
-              }
-              secondaryDirectLinks.push(samsungVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, 'Reality_Samsung')}`));
-
-              // 3. Google camouflage direct IP
-              if (serverIp && serverIp !== targetHost) {
-                const ipVless = rawVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                primaryDirectLinks.push(ipVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_IP`)}`));
-              }
-              secondaryDirectLinks.push(rawVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, protoSuffix)}`));
-
-              // 4. Yandex camouflage (for ISPs requiring domestic SNI)
-              const yandexVless = rawVless
-                .replace(/([?&]sni=)[^&#]+/, '$1docs.yandex.ru')
-                .replace(/([?&]host=)[^&#]+/, '$1docs.yandex.ru');
-              if (serverIp && serverIp !== targetHost) {
-                const ipYandexVless = yandexVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                secondaryDirectLinks.push(ipYandexVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_Yandex_IP`)}`));
-              }
-              secondaryDirectLinks.push(yandexVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_Yandex`)}`));
-            } else {
-              // Non-443 Reality (gRPC 2022, XHTTP 2088)
-              secondaryDirectLinks.push(rawVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, protoSuffix)}`));
-              if (serverIp && serverIp !== targetHost) {
-                const ipVless = rawVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                secondaryDirectLinks.push(ipVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_IP`)}`));
-              }
-              if (rawVless.includes('security=reality')) {
-                const yandexVless = rawVless
-                  .replace(/([?&]sni=)[^&#]+/, '$1docs.yandex.ru')
-                  .replace(/([?&]host=)[^&#]+/, '$1docs.yandex.ru');
-                secondaryDirectLinks.push(yandexVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_Yandex`)}`));
-                if (serverIp && serverIp !== targetHost) {
-                  const ipYandexVless = yandexVless.replace(/@[^:/?#]+:/, `@${serverIp}:`);
-                  secondaryDirectLinks.push(ipYandexVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_Yandex_IP`)}`));
-                }
-              }
+            secondaryDirectLinks.push(normalized.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, protoSuffix)}`));
+            if (serverIp && serverIp !== targetHost) {
+              const ipVless = normalized.replace(/@[^:/?#]+:/, `@${serverIp}:`);
+              primaryDirectLinks.push(ipVless.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, `${protoSuffix}_IP`)}`));
             }
           }
         }
@@ -405,7 +349,8 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
     // 3. Cloudflare CDN Fallback links (at the end so they do not cause healthcheck/balancer drops)
     // 0. Relay Москва → Амстердам (общий профиль для всех пользователей, первым в списке)
     const relayCfg = await getRelaySettings();
-    const relayLinks: string[] = relayCfg ? [buildRelayLink(relayCfg)] : [];
+    const relayHealthy = isRelayLinkUsable(relayCfg);
+    const relayLinks: string[] = relayHealthy && relayCfg ? [buildRelayLink(relayCfg)] : [];
 
     const finalLinks: string[] = [
       ...relayLinks,
@@ -439,7 +384,8 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('profile-title', `izinet.online${userEmail ? ' ' + userEmail : ''}`);
     res.setHeader('profile-web-page-url', 'https://izinet.online');
-    res.setHeader('profile-update-interval', '24');
+    res.setHeader('profile-update-interval', '2');
+    res.setHeader('X-Izinet-Cascade', relayHealthy ? 'true' : 'false');
     res.setHeader('Content-Disposition', 'inline; filename="izinet.txt"');
     res.setHeader('Subscription-Userinfo', 'upload=0; download=' + Math.floor((sub.traffic_used_mb || 0)*1024*1024) + '; total=' + Math.floor((sub.traffic_limit_mb || 0)*1024*1024) + '; expire=' + Math.floor(new Date(sub.expires_at).getTime()/1000));
 

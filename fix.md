@@ -263,3 +263,6 @@ flow: xtls-rprx-vision
 - [x] [2026-10-28 16:20] **SYS/SUPPORT-CHAT-TELEGRAM-NOTIFY-001**: Интеграция чата поддержки с Telegram-ботом администратора:
   - `server/src/routes/user.ts`: При создании пользователем нового обращения в поддержку (`POST /api/user/support/tickets`) или отправке сообщения (`POST /api/user/support/messages`) администратору мгновенно уходит уведомление в Telegram через `NotificationService.sendTelegram` с текстом вопроса и ID пользователя.
   - `server/src/services/bot.service.ts`: Бот обучен принимать текстовые сообщения от пользователей и пересылать их напрямую администратору (`TELEGRAM_ADMIN_ID`), а пользователю подтверждать доставку вопроса в службу поддержки.
+
+
+- [x] [2026-12-05 15:20] **RELAY-CASCADE-001**: каскад relay→exit — publicKey exit выводится из privateKey, endpoint `/api/admin/relay/exit-inbound`, preflight `EXIT_INBOUND_MISMATCH`, `keysSource`/`forceRotate`, `probeDetails`, подписка без подмены SNI, sync `flock`/abort, systemd timer. Ветка `fix/relay-cascade-recovery`, тесты 52/52.
