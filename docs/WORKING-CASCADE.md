@@ -100,8 +100,8 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 - На relay установлен `hysteria-relay.service` (UDP 443), outbound → Xray SOCKS `127.0.0.1:1080` → geo-routing/cascade.
 - Локальная проверка на relay: Hysteria2 client → `127.0.0.1:443` → `HTTP=200`, `BODY=89.125.17.44`.
-- С Windows/внешней сети: `timeout: no recent network activity`; прямой Hysteria2 до exit тоже timeout.
-- Вывод: сервер и каскадный outbound рабочие; **внешний UDP 443 не проброшен** на relay. Нужно открыть/пробросить UDP 443 (или другой UDP-порт) у провайдера relay. После этого Hysteria2-линк можно добавить в подписку.
+- С Windows/внешней сети: `timeout: no recent network activity`; проверены UDP 443, 48390 и 8443 — все timeout. Прямой Hysteria2 до exit тоже timeout.
+- Вывод: сервер и каскадный outbound рабочие; **внешний UDP не проброшен** на relay. Нужно открыть/пробросить UDP 443 (или другой UDP-порт) у провайдера relay. После этого Hysteria2-линк можно добавить в подписку.
 
 ## 3. Матрица протоколов подписки
 
