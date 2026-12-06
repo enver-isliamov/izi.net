@@ -94,6 +94,8 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 | `izinet_Moscow_Amsterdam_XHTTP` | XHTTP | `200`, `89.125.17.44` | `104.143.201.3` |
 | `izinet_Moscow_Amsterdam_WS` | WS/TLS + `allowInsecure` | `200`, `89.125.17.44` | `104.143.201.3` |
 
+После пересборки app (`Обновить из GitHub`) эти четыре профиля появятся первыми в подписке. Старые `izinet_OneD_*` и `izinet_Cloudflare_*` остаются ниже как fallback.
+
 ## 3. Матрица протоколов подписки
 
 Проверка: каждый VLESS-линк запускался локальным Xray-клиентом, запрос `https://api.ipify.org`; Hysteria2 — официальным Hysteria 2.14.0.
