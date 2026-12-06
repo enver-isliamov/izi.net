@@ -354,12 +354,12 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
       ? [buildRelayLink(relayCfg), buildRelayGrpcLink(relayCfg), buildRelayXhttpLink(relayCfg), buildRelayWsLink(relayCfg)]
       : [];
 
-    const finalLinks: string[] = [
-      ...relayLinks,
-      ...primaryDirectLinks,
-      ...secondaryDirectLinks,
-      ...fallbackCdnLinks
-    ];
+    // В рабочем каскаде подписка содержит только каскадные профили (MSK_AMS*).
+    // Прямые/Cloudflare/Hysteria-линки оставляем только как аварийный fallback,
+    // если relay ещё не настроен или помечен нерабочим.
+    const finalLinks: string[] = relayLinks.length > 0
+      ? [...relayLinks]
+      : [...primaryDirectLinks, ...secondaryDirectLinks, ...fallbackCdnLinks];
 
     // 4. Add AmneziaWG (WireGuard Anti-DPI) links only for native AWG clients,
     // as Hiddify/sing-box hangs when encountering custom awg:// or obfuscated wireguard:// in universal subs.

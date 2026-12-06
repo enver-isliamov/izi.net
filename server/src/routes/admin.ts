@@ -1942,7 +1942,9 @@ router.get('/hysteria/status', adminOnly, async (_req, res) => {
   try {
     const { data: pw } = await supabase.from('settings').select('value').eq('key', 'HYSTERIA_PASSWORD').maybeSingle();
     const password = pw?.value || '';
-    const serverIp = process.env.PUBLIC_URL?.replace(/https?:\/\//, '').split(':')[0] || '194.50.94.28';
+    const serverIp = process.env.PUBLIC_HOST
+      || process.env.PUBLIC_URL?.replace(/https?:\/\//, '').split(':')[0]
+      || '89.125.17.44';
 
     let status = 'unknown';
     let uptime = '';
@@ -1998,7 +2000,9 @@ router.post('/hysteria/regenerate-link', adminOnly, async (_req, res) => {
   try {
     const { data: pw } = await supabase.from('settings').select('value').eq('key', 'HYSTERIA_PASSWORD').maybeSingle();
     if (!pw?.value) return res.status(400).json({ ok: false, error: 'Hysteria2 не настроен. Сначала задайте пароль.' });
-    const serverIp = process.env.PUBLIC_URL?.replace(/https?:\/\//, '').split(':')[0] || '194.50.94.28';
+    const serverIp = process.env.PUBLIC_HOST
+      || process.env.PUBLIC_URL?.replace(/https?:\/\//, '').split(':')[0]
+      || '89.125.17.44';
     const link = `hysteria2://${pw.value}@${serverIp}:443?insecure=1#izinet-hysteria`;
     res.json({ ok: true, link });
   } catch (err: any) { res.status(500).json({ ok: false, error: err.message }); }

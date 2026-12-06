@@ -226,14 +226,22 @@ export class BotService {
         .maybeSingle();
 
       const vpnHost = process.env.PUBLIC_HOST || 'vpn.izinet.online';
-      const hyLink = `hysteria2://izinet-979d10ae638d84cac1e88e81f4b5fb5f@${vpnHost}:24433/?insecure=1&sni=${vpnHost}#izinet_Hysteria2_24433`;
+      const { data: hySettings } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'HYSTERIA_PASSWORD')
+        .maybeSingle();
+      const hyPassword = hySettings?.value || '';
+      const hyLink = hyPassword
+        ? `hysteria2://${hyPassword}@${vpnHost}:443?insecure=1&sni=${vpnHost}#MSK_AMS_HY2`
+        : '';
 
       let message = '🛡 <b>Настройки VPN для обхода блокировок в РФ</b>\n\n';
       message += '<b>1. AmneziaWG (Рекомендуется — 100% стабильность):</b>\n';
       message += '• Скачайте приложение <b>AmneziaWG</b> (с логотипом щита WG).\n';
       message += '• Нажмите «+» ➜ «Сканировать QR-код» или добавьте файл конфигурации.\n\n';
       message += '<b>2. Hysteria 2 (для Hiddify):</b>\n';
-      message += `<code>${hyLink}</code>\n\n`;
+      message += hyLink ? `<code>${hyLink}</code>\n\n` : 'временно недоступно\n\n';
       message += '<i>(Скопируйте ссылку выше и вставьте в Hiddify через «+» ➜ «Добавить из буфера»)</i>';
 
       const subId = userData?.subscriptions?.[0]?.id;
