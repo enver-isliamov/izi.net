@@ -2,7 +2,7 @@
 
 **Статус:** WORKING, проверено 06.12.2026 10:39–10:43 MSK.  
 **Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.
-**Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2 ждёт открытый UDP.
+**Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2-сервер готов, но внешний UDP 443 не проходит.
 **Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
 **Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
 **Коммит:** `57d6b85` (`main`), app-контейнер `9c7c601` (требует пересборки для новых relay-профилей).
@@ -75,7 +75,7 @@ DNS на relay: `77.88.8.8`, `77.88.8.1`, `8.8.8.8`; `freedom` использу�
 | gRPC | `www.microsoft.com` | `10444` | **OK**, `200`, `89.125.17.44` |
 | XHTTP | `www.samsung.com` | `10445` | **OK**, `200`, `89.125.17.44` |
 | WS/TLS | `izinet.online` | `10446` | **OK** через sing-box/Hiddify, `200`, `89.125.17.44` |
-| Hysteria2 | UDP 443 | Hysteria2-сервер на relay → Xray SOCKS `1080` | **UDP timeout** с текущего ISP |
+| Hysteria2 | UDP 443 | Hysteria2-сервер на relay → Xray SOCKS `1080` | **сервер OK локально**, внешний UDP timeout |
 
 WS использует self-signed cert на relay, поэтому в клиентском линке нужен `allowInsecure=1` (Hiddify/sing-box это поддерживает; Xray 26.11.9 уже удалил `allowInsecure`, поэтому тестировали через sing-box 1.14.8).
 
@@ -83,7 +83,7 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 Прямые exit-профили (`izinet_OneD_Reality`, `_gRPC`, `_XHTTP`, `_Hysteria2`) остаются в подписке как fallback для сетей, где прямой TLS/UDP не блокируется. Cloudflare WS-профили работают, но идут через Cloudflare → exit, а не через relay.
 
-**Итог:** TCP Reality, gRPC, XHTTP и WS полностью каскадируются и подчиняются RU-direct geo-routing. Hysteria2 остаётся единственным протоколом без рабочего каскада на этом ISP.
+**Итог:** TCP Reality, gRPC, XHTTP и WS полностью каскадируются и подчиняются RU-direct geo-routing. Hysteria2-сервер на relay работает и локально даёт exit IP, но внешний UDP 443 не доходит до relay — нужен открытый UDP-порт/проброс у провайдера.
 
 ### 2.3. Каскадные профили
 
@@ -95,6 +95,13 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 | `izinet_Moscow_Amsterdam_WS` | WS/TLS + `allowInsecure` | `200`, `89.125.17.44` | `104.143.201.3` |
 
 После пересборки app (`Обновить из GitHub`) эти четыре профиля появятся первыми в подписке. Старые `izinet_OneD_*` и `izinet_Cloudflare_*` остаются ниже как fallback.
+
+### 2.4. Hysteria2: что уже сделано и что блокирует
+
+- На relay установлен `hysteria-relay.service` (UDP 443), outbound → Xray SOCKS `127.0.0.1:1080` → geo-routing/cascade.
+- Локальная проверка на relay: Hysteria2 client → `127.0.0.1:443` → `HTTP=200`, `BODY=89.125.17.44`.
+- С Windows/внешней сети: `timeout: no recent network activity`; прямой Hysteria2 до exit тоже timeout.
+- Вывод: сервер и каскадный outbound рабочие; **внешний UDP 443 не проброшен** на relay. Нужно открыть/пробросить UDP 443 (или другой UDP-порт) у провайдера relay. После этого Hysteria2-линк можно добавить в подписку.
 
 ## 3. Матрица протоколов подписки
 
