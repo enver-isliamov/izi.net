@@ -49,7 +49,7 @@ export async function saveRelaySettings(s: RelaySettings): Promise<void> {
 }
 
 // Ссылка для подписки: Москва (relay). Общий UUID для всех пользователей.
-export function buildRelayLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam'): string {
+export function buildRelayLink(s: RelaySettings, remark = 'MSK_AMS'): string {
   const q = new URLSearchParams({
     encryption: 'none',
     security: 'reality',
@@ -63,7 +63,7 @@ export function buildRelayLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterd
   return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
 }
 
-export function buildRelayGrpcLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_gRPC'): string {
+export function buildRelayGrpcLink(s: RelaySettings, remark = 'MSK_AMS_gRPC'): string {
   const q = new URLSearchParams({
     encryption: 'none',
     security: 'reality',
@@ -77,7 +77,7 @@ export function buildRelayGrpcLink(s: RelaySettings, remark = 'izinet_Moscow_Ams
   return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
 }
 
-export function buildRelayXhttpLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_XHTTP'): string {
+export function buildRelayXhttpLink(s: RelaySettings, remark = 'MSK_AMS_XHTTP'): string {
   const q = new URLSearchParams({
     encryption: 'none',
     security: 'reality',
@@ -93,7 +93,7 @@ export function buildRelayXhttpLink(s: RelaySettings, remark = 'izinet_Moscow_Am
   return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
 }
 
-export function buildRelayWsLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_WS'): string {
+export function buildRelayWsLink(s: RelaySettings, remark = 'MSK_AMS_WS'): string {
   const q = new URLSearchParams({
     encryption: 'none',
     security: 'tls',

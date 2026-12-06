@@ -42,6 +42,8 @@ test('subscription: SNI не переписывается, relay-линк тол
   assert.ok(!config.includes("'$1docs.yandex.ru'"), 'подписка всё ещё генерирует yandex SNI');
   assert.ok(config.includes('isRelayLinkUsable'), 'relay-линк не проверяется на cascade health');
   assert.ok(config.includes("profile-update-interval', '2'"), 'интервал обновления подписки не 2 часа');
+  assert.ok(config.includes('relayLinks.length > 0'), 'подписка не проверяет наличие каскадных линков');
+  assert.ok(config.includes('? [...relayLinks]'), 'подписка не отдаёт только каскадные линки');
 });
 
 test('sync relay: flock, обязательный relay_shared и abort без настроек', () => {
@@ -99,4 +101,13 @@ test('geo-routing: RU direct на relay и hook в update.sh', () => {
   assert.ok(script.includes('cascade-exit'), 'нет cascade catch-all');
   const update = read('update.sh');
   assert.ok(update.includes('apply_relay_geo_routing.py'), 'update.sh не применяет geo-routing');
+});
+
+test('admin/bot Hysteria: реальный хост и порт 443, без старого IP/24433', () => {
+  const admin = read('server/src/routes/admin.ts');
+  assert.ok(!admin.includes('194.50.94.28'), 'admin.ts содержит старый IP Hysteria');
+  assert.ok(admin.includes("process.env.PUBLIC_HOST"), 'admin.ts не использует PUBLIC_HOST');
+  const bot = read('server/src/services/bot.service.ts');
+  assert.ok(!bot.includes(':24433'), 'bot.service.ts всё ещё использует порт 24433');
+  assert.ok(bot.includes("'HYSTERIA_PASSWORD'"), 'bot.service.ts не читает HYSTERIA_PASSWORD');
 });

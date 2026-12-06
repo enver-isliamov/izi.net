@@ -34,7 +34,7 @@ exit xray inbound 0.0.0.0:2443
 
 | Решение | Причина |
 |---|---|
-| `izinet_Moscow_Amsterdam` — первый линк подписки | Это единственный профиль, который гарантированно проходит через московский relay и даёт exit IP |
+| `MSK_AMS` — первый линк подписки | Это единственный профиль, который гарантированно проходит через московский relay и даёт exit IP |
 | Reverse SSH tunnel exit→relay `127.0.0.1:2443` | Прямой TLS relay→exit блокируется на пути (TCP/ping проходят, TLS-рукопожатие зависает). Туннель инициирует exit, поэтому он проходит |
 | `tcpSettings.header.type=none` на exit 2443 | Reality + `xtls-rprx-vision` несовместим с TCP HTTP header. С `http` relay получает ASCII `H` вместо VLESS |
 | `RELAY_CASCADE` в Supabase | Реальная строка настроек; `***` в старом коде был багом, из-за которого sync/подписка могли не видеть relay |
@@ -55,7 +55,7 @@ DNS на relay: `77.88.8.8`, `77.88.8.1`, `8.8.8.8`; `freedom` использу�
 
 **Проверено 06.12.2026:**
 
-| Запрос через `izinet_Moscow_Amsterdam` | Результат | Вывод |
+| Запрос через `MSK_AMS` | Результат | Вывод |
 |---|---|---|
 | `https://api.ipify.org` | `89.125.17.44` | Иностранный трафик идёт в Амстердам |
 | `https://ya.ru/` | `302` | Российский домен отвечает |
@@ -89,10 +89,10 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 | Профиль | Транспорт | Foreign probe | RU probe (`yandex.ru/internet`) |
 |---|---|---|---|
-| `izinet_Moscow_Amsterdam` | TCP Reality | `200`, `89.125.17.44` | `104.143.201.3` |
-| `izinet_Moscow_Amsterdam_gRPC` | gRPC | `200`, `89.125.17.44` | `104.143.201.3` |
-| `izinet_Moscow_Amsterdam_XHTTP` | XHTTP | `200`, `89.125.17.44` | `104.143.201.3` |
-| `izinet_Moscow_Amsterdam_WS` | WS/TLS + `allowInsecure` | `200`, `89.125.17.44` | `104.143.201.3` |
+| `MSK_AMS` | TCP Reality | `200`, `89.125.17.44` | `104.143.201.3` |
+| `MSK_AMS_gRPC` | gRPC | `200`, `89.125.17.44` | `104.143.201.3` |
+| `MSK_AMS_XHTTP` | XHTTP | `200`, `89.125.17.44` | `104.143.201.3` |
+| `MSK_AMS_WS` | WS/TLS + `allowInsecure` | `200`, `89.125.17.44` | `104.143.201.3` |
 
 После пересборки app (`Обновить из GitHub`) эти четыре профиля появятся первыми в подписке. Старые `izinet_OneD_*` и `izinet_Cloudflare_*` остаются ниже как fallback.
 
@@ -109,7 +109,7 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 | # | Профиль | Протокол | Результат | Причина |
 |---|---|---|---|---|
-| 1 | `izinet_Moscow_Amsterdam` | VLESS TCP Reality | **OK**, `200`, `89.125.17.44` | Рабочий каскад через relay + tunnel |
+| 1 | `MSK_AMS` | VLESS TCP Reality | **OK**, `200`, `89.125.17.44` | Рабочий каскад через relay + tunnel |
 | 2 | `izinet_OneD_Reality_IP` | VLESS TCP Reality, `:443` | FAIL, timeout | Прямой TLS к exit блокируется у текущего ISP |
 | 3 | `izinet_OneD_gRPC_IP` | VLESS gRPC, `:2022` | FAIL, timeout | Прямой TLS/gRPC к exit блокируется |
 | 4 | `izinet_OneD_XHTTP_IP` | VLESS XHTTP, `:2088` | FAIL, `POST ... EOF` | Прямой TLS/XHTTP к exit блокируется |
@@ -125,7 +125,7 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 ### Что это значит для клиента
 
-- **Основной:** `izinet_Moscow_Amsterdam`.
+- **Основной:** `MSK_AMS`.
 - **Рабочие fallback:** `izinet_Cloudflare_NL1`, `izinet_Cloudflare_NL2`, `izinet_Cloudflare_Auto`.
 - **Прямые Reality/gRPC/XHTTP** могут работать на другом ISP/мобильной сети, но на текущем подключении падают из-за блокировки прямого TLS к exit. Их не нужно удалять — это fallback для других сетей.
 - **NL3** — мёртвый IP (403), его лучше убрать из подписки.
@@ -160,8 +160,8 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 ## 5. Что нужно от пользователя
 
-1. **Ничего не удалять** из подписки: `izinet_Moscow_Amsterdam` — основной рабочий профиль.
-2. В Hiddify обновить подписку и выбрать **вручную** `izinet_Moscow_Amsterdam`, не Auto.
+1. **Ничего не удалять** из подписки: `MSK_AMS` — основной рабочий профиль.
+2. В Hiddify обновить подписку и выбрать **вручную** `MSK_AMS`, не Auto.
 3. Если он недоступен — переключиться на `izinet_Cloudflare_NL1`, `NL2` или `Auto`.
 4. NL3 не использовать; при желании удалить из подписки.
 5. Для проверки других протоколов — тестировать на мобильной сети/другом ISP: прямые Reality/gRPC/XHTTP могут работать там, где нет блокировки TLS.
