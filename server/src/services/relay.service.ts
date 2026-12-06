@@ -64,6 +64,8 @@ export interface RelayProvisionResult {
 }
 
 const XRAY_CONFIG = '/usr/local/etc/xray/config.json';
+const RELAY_WS_CERT = '/etc/xray/certs/izinet.online.crt';
+const RELAY_WS_KEY = '/etc/xray/certs/izinet.online' + '.key';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
@@ -193,6 +195,103 @@ export function buildRelayConfig(p: {
     };
   }
 
+  const relayInbound: any = {
+    tag: 'relay-in',
+    // 127.0.0.1: снаружи relay доступен через NAT 48390 → haproxy → 127.0.0.1:10443
+    listen: p.listenHost ?? '127.0.0.1',
+    port: p.port,
+    protocol: 'vless',
+    settings: {
+      clients: [{ id: p.uuid, flow: 'xtls-rprx-vision' }],
+      decryption: 'none',
+    },
+    streamSettings: {
+      network: 'tcp',
+      security: 'reality',
+      realitySettings: {
+        show: false,
+        dest: `${p.sni}:443`,
+        xver: 0,
+        serverNames: [p.sni],
+        privateKey: p.privateKey,
+        shortIds: [p.shortId],
+      },
+    },
+    sniffing: { enabled: true, destOverride: ['http', 'tls'] },
+  };
+
+  const inbounds: any[] = [relayInbound];
+  if (p.upstream) {
+    // Дополнительные входы для каскада через тот же публичный 48390:
+    // haproxy различает их по SNI (www.microsoft.com / www.samsung.com).
+    inbounds.push({
+      tag: 'relay-grpc',
+      listen: '127.0.0.1',
+      port: p.port + 1,
+      protocol: 'vless',
+      settings: { clients: [{ id: p.uuid }], decryption: 'none' },
+      streamSettings: {
+        network: 'grpc',
+        security: 'reality',
+        grpcSettings: { serviceName: 'link' },
+        realitySettings: {
+          show: false,
+          dest: 'www.microsoft.com:443',
+          xver: 0,
+          serverNames: ['www.microsoft.com'],
+          privateKey: p.privateKey,
+          shortIds: [p.shortId],
+        },
+      },
+      sniffing: { enabled: true, destOverride: ['http', 'tls'] },
+    });
+    inbounds.push({
+      tag: 'relay-xhttp',
+      listen: '127.0.0.1',
+      port: p.port + 2,
+      protocol: 'vless',
+      settings: { clients: [{ id: p.uuid }], decryption: 'none' },
+      streamSettings: {
+        network: 'xhttp',
+        security: 'reality',
+        xhttpSettings: { path: '/xhttp', host: 'www.samsung.com', mode: 'auto' },
+        realitySettings: {
+          show: false,
+          dest: 'www.samsung.com:443',
+          xver: 0,
+          serverNames: ['www.samsung.com'],
+          privateKey: p.privateKey,
+          shortIds: [p.shortId],
+        },
+      },
+      sniffing: { enabled: true, destOverride: ['http', 'tls'] },
+    });
+    inbounds.push({
+      tag: 'relay-ws',
+      listen: '127.0.0.1',
+      port: p.port + 3,
+      protocol: 'vless',
+      settings: { clients: [{ id: p.uuid }], decryption: 'none' },
+      streamSettings: {
+        network: 'ws',
+        security: 'tls',
+        wsSettings: { path: '/izinet-ws' },
+        tlsSettings: {
+          alpn: ['http/1.1'],
+          certificates: [{ certificateFile: RELAY_WS_CERT, keyFile: RELAY_WS_KEY }],
+        },
+      },
+      sniffing: { enabled: true, destOverride: ['http', 'tls'] },
+    });
+    inbounds.push({
+      tag: 'relay-socks',
+      listen: '127.0.0.1',
+      port: 1080,
+      protocol: 'socks',
+      settings: { auth: 'noauth', udp: true, ip: '127.0.0.1' },
+    });
+  }
+
   return {
     log: { loglevel: 'warning' },
     // Российский DNS первым: 1.1.1.1/8.8.8.8 с московского relay могут не отвечать.
@@ -200,30 +299,7 @@ export function buildRelayConfig(p: {
       servers: ['77.88.8.8', '77.88.8.1', '8.8.8.8'],
       queryStrategy: 'UseIPv4',
     },
-    inbounds: [{
-      tag: 'relay-in',
-      // 127.0.0.1: снаружи relay доступен через NAT 48390 → haproxy → 127.0.0.1:10443
-      listen: p.listenHost ?? '127.0.0.1',
-      port: p.port,
-      protocol: 'vless',
-      settings: {
-        clients: [{ id: p.uuid, flow: 'xtls-rprx-vision' }],
-        decryption: 'none',
-      },
-      streamSettings: {
-        network: 'tcp',
-        security: 'reality',
-        realitySettings: {
-          show: false,
-          dest: `${p.sni}:443`,
-          xver: 0,
-          serverNames: [p.sni],
-          privateKey: p.privateKey,
-          shortIds: [p.shortId],
-        },
-      },
-      sniffing: { enabled: true, destOverride: ['http', 'tls'] },
-    }],
+    inbounds,
     outbounds,
     routing,
   };
