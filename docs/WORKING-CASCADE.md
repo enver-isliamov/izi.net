@@ -96,12 +96,23 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 После пересборки app (`Обновить из GitHub`) эти четыре профиля появятся первыми в подписке. Старые `izinet_OneD_*` и `izinet_Cloudflare_*` остаются ниже как fallback.
 
+**Фактически подписка уже содержит только эти четыре профиля** (`MSK_AMS`, `MSK_AMS_gRPC`, `MSK_AMS_XHTTP`, `MSK_AMS_WS`): прямые exit-, Cloudflare- и Hysteria-линки не попадают в неё, пока relay healthy.
+
 ### 2.4. Hysteria2: что уже сделано и что блокирует
 
 - На relay установлен `hysteria-relay.service` (UDP 443), outbound → Xray SOCKS `127.0.0.1:1080` → geo-routing/cascade.
 - Локальная проверка на relay: Hysteria2 client → `127.0.0.1:443` → `HTTP=200`, `BODY=89.125.17.44`.
 - С Windows/внешней сети: `timeout: no recent network activity`; проверены UDP 443, 48390, 8443, 53, 80, 8080, 2053, 2083, 2087, 2096 — все timeout. Прямой Hysteria2 до exit тоже timeout.
 - Вывод: сервер и каскадный outbound рабочие; **внешний UDP не проброшен** на relay. Нужно открыть/пробросить UDP 443 (или другой UDP-порт) у провайдера relay. После этого Hysteria2-линк можно добавить в подписку.
+
+### 2.5. Проверка конфигов, которые генерирует админка
+
+| Генератор | Проверка | Результат |
+|---|---|---|
+| Hysteria2 (`/admin/hysteria/*`, `config.ts`) | `hysteria2.service` active; локальный Hysteria2 client → exit `89.125.17.44:443` | `HTTP=200`, `BODY=89.125.17.44`; админ-ссылка исправлена на `PUBLIC_HOST`/`89.125.17.44:443` |
+| Hysteria2 `bot.service.ts` | старый линк использовал порт `24433` и hardcoded пароль | исправлено: порт `443`, пароль из `HYSTERIA_PASSWORD` |
+| AmneziaWG (`AwgService`) | `status()` + `createPeer` + `buildConf` | `available:true`, 14 peers; тестовый peer `10.9.0.16` создан, `.conf` 374 bytes, PrivateKey/PublicKey 44 chars, `[Interface]`, `[Peer]`, `Endpoint`, `DNS`, `Jc/H1`; peer удалён |
+| Подписка | `/api/sub/<id>` | ровно 4 линка: `MSK_AMS`, `MSK_AMS_gRPC`, `MSK_AMS_XHTTP`, `MSK_AMS_WS` |
 
 ## 3. Матрица протоколов подписки
 
