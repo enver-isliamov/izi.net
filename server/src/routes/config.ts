@@ -6,7 +6,7 @@ import { MaintenanceService } from '../services/maintenance.service';
 import { AwgService } from '../services/awg.service';
 import { BotService } from '../services/bot.service';
 import { authenticateUser } from '../utils/auth';
-import { getRelaySettings, buildRelayLink, isRelayLinkUsable } from '../utils/relay';
+import { getRelaySettings, buildRelayLink, buildRelayGrpcLink, buildRelayXhttpLink, buildRelayWsLink, isRelayLinkUsable } from '../utils/relay';
 
 const router = Router();
 
@@ -350,7 +350,9 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
     // 0. Relay Москва → Амстердам (общий профиль для всех пользователей, первым в списке)
     const relayCfg = await getRelaySettings();
     const relayHealthy = isRelayLinkUsable(relayCfg);
-    const relayLinks: string[] = relayHealthy && relayCfg ? [buildRelayLink(relayCfg)] : [];
+    const relayLinks: string[] = relayHealthy && relayCfg
+      ? [buildRelayLink(relayCfg), buildRelayGrpcLink(relayCfg), buildRelayXhttpLink(relayCfg), buildRelayWsLink(relayCfg)]
+      : [];
 
     const finalLinks: string[] = [
       ...relayLinks,

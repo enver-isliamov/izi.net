@@ -2,6 +2,7 @@
 
 **Статус:** WORKING, проверено 06.12.2026 10:39–10:43 MSK.  
 **Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.
+**Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2 ждёт открытый UDP.
 **Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
 **Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
 **Коммит:** `4c4f222` (`main`), app-контейнер `9c7c601`.
@@ -64,25 +65,34 @@ DNS на relay: `77.88.8.8`, `77.88.8.1`, `8.8.8.8`; `freedom` использу�
 
 ## 2.2. Все ли инбаунды идут через каскад?
 
-**Сейчас — нет.** Через relay/tunnel каскадируется только `izinet_Moscow_Amsterdam` (VLESS TCP Reality на `48390 → 10443 → 127.0.0.1:2443`). Остальные профили подписки — **прямые входы на exit**:
+**VLESS-транспорты — да, Hysteria2 — пока нет.**
 
-- `izinet_OneD_Reality_IP` / `_Reality` — exit `:443`;
-- `izinet_OneD_gRPC_IP` / `_gRPC` — exit `:2022`;
-- `izinet_OneD_XHTTP_IP` / `_XHTTP` — exit `:2088`;
-- `izinet_Cloudflare_*` — Cloudflare WS → exit;
-- `izinet_OneD_Hysteria2_*` — Hysteria2 UDP → exit.
+Все четыре VLESS-профиля идут через **один публичный вход `48390`**; haproxy различает их по SNI и отправляет в разные relay-inbound'ы:
 
-Причина: у relay один публичный вход `48390`, haproxy на нём различает только SSH / HTTP / TLS и отправляет весь TLS в `10443`. Чтобы каждый протокол шёл через каскад, нужен **отдельный relay-inbound и публичный порт** (или ALPN/SNI-маршрутизация в haproxy):
+| Протокол | SNI | haproxy → relay inbound | Статус |
+|---|---|---|---|
+| TCP Reality | `dl.google.com` | `10443` | **OK**, `200`, `89.125.17.44` |
+| gRPC | `www.microsoft.com` | `10444` | **OK**, `200`, `89.125.17.44` |
+| XHTTP | `www.samsung.com` | `10445` | **OK**, `200`, `89.125.17.44` |
+| WS/TLS | `izinet.online` | `10446` | **OK** через sing-box/Hiddify, `200`, `89.125.17.44` |
+| Hysteria2 | UDP 443 | Hysteria2-сервер на relay → Xray SOCKS `1080` | **UDP timeout** с текущего ISP |
 
-| Протокол | Что нужно на relay | Публичный вход |
-|---|---|---|
-| TCP Reality | уже есть `10443` | `48390` |
-| gRPC | inbound `10444`, network `grpc` | отдельный порт, например `48391` |
-| XHTTP | inbound `10445`, network `xhttp` | отдельный порт, например `48392` |
-| WS | inbound `10446`, TLS/WS + сертификат | отдельный порт или Cloudflare origin на relay |
-| Hysteria2 | отдельный Hysteria-сервер на relay | UDP-порт, например `48393/udp` |
+WS использует self-signed cert на relay, поэтому в клиентском линке нужен `allowInsecure=1` (Hiddify/sing-box это поддерживает; Xray 26.11.9 уже удалил `allowInsecure`, поэтому тестировали через sing-box 1.14.8).
 
-Без открытия этих портов/настройки haproxy добавлять relay-инбаунды бессмысленно: клиент до них не дойдёт. Сейчас безопасный и рабочий вариант — **один каскадный TCP Reality-профиль**; остальные протоколы остаются прямыми fallback для сетей, где прямой TLS не блокируется.
+Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 443), но UDP-пакеты с текущего подключения не доходят; прямой Hysteria2 до exit тоже даёт timeout. Нужен открытый UDP-порт на стороне relay/провайдера — это инфраструктурное ограничение, не настройка Xray.
+
+Прямые exit-профили (`izinet_OneD_Reality`, `_gRPC`, `_XHTTP`, `_Hysteria2`) остаются в подписке как fallback для сетей, где прямой TLS/UDP не блокируется. Cloudflare WS-профили работают, но идут через Cloudflare → exit, а не через relay.
+
+**Итог:** TCP Reality, gRPC, XHTTP и WS полностью каскадируются и подчиняются RU-direct geo-routing. Hysteria2 остаётся единственным протоколом без рабочего каскада на этом ISP.
+
+### 2.3. Каскадные профили
+
+| Профиль | Транспорт | Foreign probe | RU probe (`yandex.ru/internet`) |
+|---|---|---|---|
+| `izinet_Moscow_Amsterdam` | TCP Reality | `200`, `89.125.17.44` | `104.143.201.3` |
+| `izinet_Moscow_Amsterdam_gRPC` | gRPC | `200`, `89.125.17.44` | `104.143.201.3` |
+| `izinet_Moscow_Amsterdam_XHTTP` | XHTTP | `200`, `89.125.17.44` | `104.143.201.3` |
+| `izinet_Moscow_Amsterdam_WS` | WS/TLS + `allowInsecure` | `200`, `89.125.17.44` | `104.143.201.3` |
 
 ## 3. Матрица протоколов подписки
 

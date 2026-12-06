@@ -63,6 +63,51 @@ export function buildRelayLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterd
   return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
 }
 
+export function buildRelayGrpcLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_gRPC'): string {
+  const q = new URLSearchParams({
+    encryption: 'none',
+    security: 'reality',
+    sni: 'www.microsoft.com',
+    fp: 'chrome',
+    pbk: s.publicKey,
+    sid: s.shortId,
+    type: 'grpc',
+    serviceName: 'link',
+  });
+  return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
+}
+
+export function buildRelayXhttpLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_XHTTP'): string {
+  const q = new URLSearchParams({
+    encryption: 'none',
+    security: 'reality',
+    sni: 'www.samsung.com',
+    fp: 'chrome',
+    pbk: s.publicKey,
+    sid: s.shortId,
+    type: 'xhttp',
+    path: '/xhttp',
+    host: 'www.samsung.com',
+    mode: 'auto',
+  });
+  return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
+}
+
+export function buildRelayWsLink(s: RelaySettings, remark = 'izinet_Moscow_Amsterdam_WS'): string {
+  const q = new URLSearchParams({
+    encryption: 'none',
+    security: 'tls',
+    sni: 'izinet.online',
+    fp: 'chrome',
+    type: 'ws',
+    host: 'izinet.online',
+    path: '/izinet-ws',
+    alpn: 'http/1.1',
+    allowInsecure: '1',
+  });
+  return `vless://${s.uuid}@${s.ip}:${s.port}?${q.toString()}#${encodeURIComponent(remark)}`;
+}
+
 export function isRelayLinkUsable(s: RelaySettings | null): boolean {
   return Boolean(s && s.cascade !== false && s.ip && s.uuid && s.publicKey && s.shortId);
 }

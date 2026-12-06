@@ -222,6 +222,15 @@ if (( ! DRY_RUN )); then
       || warn "Geo-routing на relay не применён; проверьте SSH/конфиг relay"
   fi
 
+  # Multi-protocol relay: gRPC/XHTTP/WS inbounds + haproxy SNI routes.
+  if [[ -f scripts/apply_relay_multiprotocol.py ]]; then
+    RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
+    log "Настраиваю multi-protocol relay ${RELAY_HOST}..."
+    ssh -p 48390 -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+      "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_multiprotocol.py \
+      || warn "Multi-protocol relay не настроен; проверьте SSH/haproxy relay"
+  fi
+
   # WS Fallback: проверка активности службы Xray WS
   if systemctl is-active --quiet izinet-ws.service 2>/dev/null; then
     ok "Служба izinet-ws активна"

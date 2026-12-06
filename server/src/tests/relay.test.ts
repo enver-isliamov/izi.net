@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildRelayConfig, validateUpstream, isValidHost, isValidPort, classifyProbeError, parseX25519 } from '../services/relay.service';
 import { deriveX25519PublicKey } from '../utils/x25519';
 import { mapExitInbound } from '../utils/exitinbound';
-import { buildRelayLink, isRelayLinkUsable, RelaySettings } from '../utils/relay';
+import { buildRelayLink, buildRelayGrpcLink, buildRelayXhttpLink, buildRelayWsLink, isRelayLinkUsable, RelaySettings } from '../utils/relay';
 
 const privateKey = Buffer.alloc(32, 7).toString('base64url');
 const relayUuid = 'ec848ba3-1111-4222-8333-444455556666';
@@ -46,6 +46,11 @@ test('buildRelayConfig: каскадный outbound и routing', () => {
   assert.equal(cfg.inbounds[0].port, 10443);
   assert.equal(cfg.inbounds[0].settings.clients[0].id, relayUuid);
   assert.equal(cfg.inbounds[0].settings.clients[0].flow, 'xtls-rprx-vision');
+  assert.deepEqual(cfg.inbounds.map((item: any) => item.tag), ['relay-in', 'relay-grpc', 'relay-xhttp', 'relay-ws', 'relay-socks']);
+  assert.equal(cfg.inbounds[1].streamSettings.network, 'grpc');
+  assert.equal(cfg.inbounds[2].streamSettings.network, 'xhttp');
+  assert.equal(cfg.inbounds[3].streamSettings.network, 'ws');
+  assert.equal(cfg.inbounds[4].protocol, 'socks');
 });
 
 test('buildRelayConfig: direct-режим без cascade-exit', () => {
@@ -127,6 +132,18 @@ test('buildRelayLink: параметры и usable-флаг', () => {
   assert.match(link, /pbk=/);
   assert.match(link, /sid=5cb64dcd6d60c1/);
   assert.match(link, /flow=xtls-rprx-vision/);
+  const grpc = buildRelayGrpcLink(settings);
+  assert.match(grpc, /type=grpc/);
+  assert.match(grpc, /serviceName=link/);
+  assert.match(grpc, /sni=www\.microsoft\.com/);
+  const xhttp = buildRelayXhttpLink(settings);
+  assert.match(xhttp, /type=xhttp/);
+  assert.match(xhttp, /path=%2Fxhttp/);
+  assert.match(xhttp, /sni=www\.samsung\.com/);
+  const ws = buildRelayWsLink(settings);
+  assert.match(ws, /type=ws/);
+  assert.match(ws, /sni=izinet\.online/);
+  assert.match(ws, /allowInsecure=1/);
   assert.equal(isRelayLinkUsable(settings), true);
   assert.equal(isRelayLinkUsable({ ...settings, cascade: false }), false);
   assert.equal(isRelayLinkUsable(null), false);
