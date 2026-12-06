@@ -1,0 +1,150 @@
+# Рабочая схема каскада izi.net
+
+**Статус:** WORKING, проверено 06.12.2026 10:39–10:43 MSK.  
+**Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
+**Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
+**Коммит:** `065f64b` (`main`/`Production`), app-контейнер `9c7c601`.
+
+## 1. Схема
+
+```text
+Hiddify / Xray
+  │  VLESS Reality, flow=xtls-rprx-vision
+  ▼
+104.143.201.3:48390  (NAT → haproxy → 127.0.0.1:10443)
+  │
+  ▼
+relay xray inbound 127.0.0.1:10443
+  │  outbound cascade-exit
+  ▼
+127.0.0.1:2443  (reverse SSH tunnel, инициирует exit)
+  │
+  ▼
+exit xray inbound 0.0.0.0:2443
+  │  Reality, tcpSettings.header.type=none
+  ▼
+89.125.17.44 → интернет
+```
+
+Клиент видит **89.125.17.44 (Амстердам)**, хотя подключается к московскому relay.
+
+## 2. Почему схема именно такая
+
+| Решение | Причина |
+|---|---|
+| `izinet_Moscow_Amsterdam` — первый линк подписки | Это единственный профиль, который гарантированно проходит через московский relay и даёт exit IP |
+| Reverse SSH tunnel exit→relay `127.0.0.1:2443` | Прямой TLS relay→exit блокируется на пути (TCP/ping проходят, TLS-рукопожатие зависает). Туннель инициирует exit, поэтому он проходит |
+| `tcpSettings.header.type=none` на exit 2443 | Reality + `xtls-rprx-vision` несовместим с TCP HTTP header. С `http` relay получает ASCII `H` вместо VLESS |
+| `RELAY_CASCADE` в Supabase | Реальная строка настроек; `***` в старом коде был багом, из-за которого sync/подписка могли не видеть relay |
+| `relay_shared` в sync | Иначе cron удаляет общий UUID relay и клиенты получают `invalid request user id` |
+
+## 3. Матрица протоколов подписки
+
+Проверка: каждый VLESS-линк запускался локальным Xray-клиентом, запрос `https://api.ipify.org`; Hysteria2 — официальным Hysteria 2.14.0.
+
+| # | Профиль | Протокол | Результат | Причина |
+|---|---|---|---|---|
+| 1 | `izinet_Moscow_Amsterdam` | VLESS TCP Reality | **OK**, `200`, `89.125.17.44` | Рабочий каскад через relay + tunnel |
+| 2 | `izinet_OneD_Reality_IP` | VLESS TCP Reality, `:443` | FAIL, timeout | Прямой TLS к exit блокируется у текущего ISP |
+| 3 | `izinet_OneD_gRPC_IP` | VLESS gRPC, `:2022` | FAIL, timeout | Прямой TLS/gRPC к exit блокируется |
+| 4 | `izinet_OneD_XHTTP_IP` | VLESS XHTTP, `:2088` | FAIL, `POST ... EOF` | Прямой TLS/XHTTP к exit блокируется |
+| 5 | `izinet_OneD_Hysteria2_IP` | Hysteria2 | FAIL, UDP timeout | UDP/QUIC к exit не проходит (ISP или сервер) |
+| 6 | `izinet_OneD_Reality` | VLESS TCP Reality, domain | FAIL, timeout | То же, что #2 |
+| 7 | `izinet_OneD_gRPC` | VLESS gRPC, domain | FAIL, timeout | То же, что #3 |
+| 8 | `izinet_OneD_XHTTP` | VLESS XHTTP, domain | FAIL, `EOF` | То же, что #4 |
+| 9 | `izinet_OneD_Hysteria2` | Hysteria2, domain | FAIL, UDP timeout | То же, что #5 |
+| 10 | `izinet_Cloudflare_NL1` | VLESS WS TLS, `104.21.42.209` | **OK**, `200`, `89.125.17.44` | Cloudflare WS проходит, exit отвечает |
+| 11 | `izinet_Cloudflare_NL2` | VLESS WS TLS, `162.159.153.4` | **OK**, `200`, `89.125.17.44` | То же |
+| 12 | `izinet_Cloudflare_NL3` | VLESS WS TLS, `104.16.132.229` | FAIL, `403 Forbidden` | IP не обслуживает этот домен/WS-путь |
+| 13 | `izinet_Cloudflare_Auto` | VLESS WS TLS, `izinet.online` | **OK**, `200`, `89.125.17.44` | Рабочий Cloudflare-вход |
+
+### Что это значит для клиента
+
+- **Основной:** `izinet_Moscow_Amsterdam`.
+- **Рабочие fallback:** `izinet_Cloudflare_NL1`, `izinet_Cloudflare_NL2`, `izinet_Cloudflare_Auto`.
+- **Прямые Reality/gRPC/XHTTP** могут работать на другом ISP/мобильной сети, но на текущем подключении падают из-за блокировки прямого TLS к exit. Их не нужно удалять — это fallback для других сетей.
+- **NL3** — мёртвый IP (403), его лучше убрать из подписки.
+- **Hysteria2** требует UDP 443; на текущем подключении не проходит. Нужно проверить сервер и провайдера, а не менять relay-форму.
+
+## 4. Что можно сделать в админке
+
+### Уже доступно
+
+| Действие | Где | Результат |
+|---|---|---|
+| Обновить приложение из GitHub | Админка → «Обновить из GitHub» | `git_update.sh` → `update.sh`: сборка, рестарт, sync timer, tunnel, header-fix |
+| Настроить relay | Админка → Relay | IP/SSH, exit-сервер, inbound, «Заполнить из exit» |
+| Выбрать exit inbound | Relay → exit-сервер + inbound ID (41) | Параметры читаются из 3x-ui, не из хардкода |
+| Включить SSH-туннель | Relay → «Exit за SSH-туннелем (127.0.0.1:2443)» | Upstream идёт через tunnel, а не напрямую |
+| Принудительно ротировать ключи relay | Relay → чекбокс `forceRotate` | Меняет pbk/sid; старые профили ломаются до обновления подписки |
+| Управлять серверами/инбаундами | 3x-ui / Servers | Добавить WS/Reality/gRPC/XHTTP inbound |
+| Управлять подписками | Админка → Subscriptions | Состав устройств, срок, трафик |
+| Смотреть статус каскада | Relay → результат provision | `cascade:true`, `probeDetails`, `exitIp` |
+
+### Чего админка не может
+
+- **Обойти блокировку прямого TLS к exit** у конкретного ISP. Это ограничение сети; нужен relay/Cloudflare/tunnel, а не настройка формы.
+- **Поднять Hysteria2**, если UDP 443 закрыт провайдером или сервер Hysteria не запущен. Нужна отдельная проверка `ss -lunp` и сервиса Hysteria.
+- **Починить Cloudflare NL3**: IP `104.16.132.229` отдаёт 403; нужен рабочий IP/домен, а не правка relay.
+- **Включить per-user лимиты каскада**: общий UUID relay означает один `relay-cascade` на exit; это P2-архитектура.
+
+## 5. Что нужно от пользователя
+
+1. **Ничего не удалять** из подписки: `izinet_Moscow_Amsterdam` — основной рабочий профиль.
+2. В Hiddify обновить подписку и выбрать **вручную** `izinet_Moscow_Amsterdam`, не Auto.
+3. Если он недоступен — переключиться на `izinet_Cloudflare_NL1`, `NL2` или `Auto`.
+4. NL3 не использовать; при желании удалить из подписки.
+5. Для проверки других протоколов — тестировать на мобильной сети/другом ISP: прямые Reality/gRPC/XHTTP могут работать там, где нет блокировки TLS.
+6. Секреты exit UUID/private key уже были в публичном репозитории — ротацию делать отдельным окном.
+
+## 6. Проверка
+
+### Клиент (Windows/Linux, Xray)
+
+```bash
+# Пример: relay-профиль
+curl -sS -o /dev/null -w '%{http_code}\n' -m 15 \
+  --socks5-hostname 127.0.0.1:18095 https://api.ipify.org
+# Ожидаемо: 200, а body — 89.125.17.44
+```
+
+### Сервер
+
+```bash
+# relay
+systemctl is-active xray
+ss -ltnp | grep 2443
+
+# exit
+systemctl is-active izinet-relay-tunnel.service izinet-relay-sync.timer
+ss -ltnp | grep 2443
+```
+
+Для end-to-end проверки используется временный Xray-клиент (см. `izi-audit/live_probe_tunnel_2443.sh`): SOCKS → `127.0.0.1:2443` на relay → tunnel → exit; ожидаем `200` и `89.125.17.44`.
+
+### Подписка
+
+```bash
+curl -sS -A 'Hiddify/2.0' https://izinet.online/api/sub/<id> | base64 -d
+```
+
+Первый линк должен быть `vless://...@104.143.201.3:48390` с `sni=dl.google.com`, `flow=xtls-rprx-vision`.
+
+## 7. Откат
+
+| Компонент | Откат |
+|---|---|
+| Exit 2443 header | `/opt/izinet/xui-db/x-ui.db.bak.header.20261205-184530` → restore + `docker restart x3-ui` |
+| Relay config | `/usr/local/etc/xray/config.json.bak.tunnel.20261205-185129` → restore + `systemctl restart xray` |
+| Relay settings | `/root/relay_settings.backup.20261205-185604.json` |
+| App | последний образ `izinet-izinet-app:pre-update-<timestamp>` из `docker images` |
+| Tunnel | `systemctl disable --now izinet-relay-tunnel.service` |
+| Sync | `systemctl disable --now izinet-relay-sync.timer`; вернуть cron из `/root/crontab.backup.*` |
+
+## 8. Ограничения
+
+- Схема проверена с Windows-клиента; Hiddify/Karing на мобильной сети ещё нужно подтвердить.
+- Прямые Reality/gRPC/XHTTP и Hysteria2 зависят от сети; на текущем ISP они не работают.
+- Cloudflare NL3 — мёртвый IP; не использовать.
+- Per-user лимиты каскада не реализованы (P2).
+- Секреты, попавшие в публичный репозиторий, считать скомпрометированными.
