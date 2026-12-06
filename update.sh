@@ -213,6 +213,15 @@ if (( ! DRY_RUN )); then
     bash deploy/relay-tunnel/install.sh || warn "Relay tunnel не установлен; проверьте deploy/relay-tunnel/README.md"
   fi
 
+  # Geo-routing на relay: RU → direct (Москва), остальное → cascade-exit (Амстердам).
+  if [[ -f scripts/apply_relay_geo_routing.py ]]; then
+    RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
+    log "Применяю geo-routing на relay ${RELAY_HOST}..."
+    ssh -p 48390 -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+      "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_geo_routing.py \
+      || warn "Geo-routing на relay не применён; проверьте SSH/конфиг relay"
+  fi
+
   # WS Fallback: проверка активности службы Xray WS
   if systemctl is-active --quiet izinet-ws.service 2>/dev/null; then
     ok "Служба izinet-ws активна"

@@ -1,6 +1,7 @@
 # Рабочая схема каскада izi.net
 
 **Статус:** WORKING, проверено 06.12.2026 10:39–10:43 MSK.  
+**Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.  
 **Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
 **Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
 **Коммит:** `065f64b` (`main`/`Production`), app-контейнер `9c7c601`.
@@ -38,6 +39,51 @@ exit xray inbound 0.0.0.0:2443
 | `RELAY_CASCADE` в Supabase | Реальная строка настроек; `***` в старом коде был багом, из-за которого sync/подписка могли не видеть relay |
 | `relay_shared` в sync | Иначе cron удаляет общий UUID relay и клиенты получают `invalid request user id` |
 
+## 2.1. Geo-routing: RU — напрямую из Москвы
+
+На relay включены `geoip.dat`/`geosite.dat` (Xray 26.10.31, файлы от 20.11.2026) и правила:
+
+| Правило | Outbound | Зачем |
+|---|---|---|
+| `geosite:category-ads-all` | `block` | Реклама не идёт ни в Москву, ни в Амстердам |
+| `geosite:category-ru` | `direct` | Российские домены выходят из Москвы |
+| `geoip:ru`, `geoip:private` | `direct` | Российские IP и приватные сети — напрямую |
+| `tcp,udp` (остальное) | `cascade-exit` | Иностранный трафик — в Амстердам |
+
+DNS на relay: `77.88.8.8`, `77.88.8.1`, `8.8.8.8`; `freedom` использует `domainStrategy: UseIPv4`. Без российского DNS `ya.ru` таймаутил, хотя с явным IP работал.
+
+**Проверено 06.12.2026:**
+
+| Запрос через `izinet_Moscow_Amsterdam` | Результат | Вывод |
+|---|---|---|
+| `https://api.ipify.org` | `89.125.17.44` | Иностранный трафик идёт в Амстердам |
+| `https://ya.ru/` | `302` | Российский домен отвечает |
+| `https://yandex.ru/internet` | IP `104.143.201.3` | Российский трафик выходит из Москвы, не из Амстердама |
+
+Это защищает Amsterdam от российского трафика: RU-запросы не покидают московский relay.
+
+## 2.2. Все ли инбаунды идут через каскад?
+
+**Сейчас — нет.** Через relay/tunnel каскадируется только `izinet_Moscow_Amsterdam` (VLESS TCP Reality на `48390 → 10443 → 127.0.0.1:2443`). Остальные профили подписки — **прямые входы на exit**:
+
+- `izinet_OneD_Reality_IP` / `_Reality` — exit `:443`;
+- `izinet_OneD_gRPC_IP` / `_gRPC` — exit `:2022`;
+- `izinet_OneD_XHTTP_IP` / `_XHTTP` — exit `:2088`;
+- `izinet_Cloudflare_*` — Cloudflare WS → exit;
+- `izinet_OneD_Hysteria2_*` — Hysteria2 UDP → exit.
+
+Причина: у relay один публичный вход `48390`, haproxy на нём различает только SSH / HTTP / TLS и отправляет весь TLS в `10443`. Чтобы каждый протокол шёл через каскад, нужен **отдельный relay-inbound и публичный порт** (или ALPN/SNI-маршрутизация в haproxy):
+
+| Протокол | Что нужно на relay | Публичный вход |
+|---|---|---|
+| TCP Reality | уже есть `10443` | `48390` |
+| gRPC | inbound `10444`, network `grpc` | отдельный порт, например `48391` |
+| XHTTP | inbound `10445`, network `xhttp` | отдельный порт, например `48392` |
+| WS | inbound `10446`, TLS/WS + сертификат | отдельный порт или Cloudflare origin на relay |
+| Hysteria2 | отдельный Hysteria-сервер на relay | UDP-порт, например `48393/udp` |
+
+Без открытия этих портов/настройки haproxy добавлять relay-инбаунды бессмысленно: клиент до них не дойдёт. Сейчас безопасный и рабочий вариант — **один каскадный TCP Reality-профиль**; остальные протоколы остаются прямыми fallback для сетей, где прямой TLS не блокируется.
+
 ## 3. Матрица протоколов подписки
 
 Проверка: каждый VLESS-линк запускался локальным Xray-клиентом, запрос `https://api.ipify.org`; Hysteria2 — официальным Hysteria 2.14.0.
@@ -73,6 +119,7 @@ exit xray inbound 0.0.0.0:2443
 | Действие | Где | Результат |
 |---|---|---|
 | Обновить приложение из GitHub | Dashboard / Maintenance → «Обновить из GitHub» | `git_update.sh` → `update.sh`: сборка, рестарт, sync timer, tunnel, header-fix |
+| Geo-routing relay | `update.sh` → `scripts/apply_relay_geo_routing.py` | RU → direct (Москва), foreign → cascade-exit; идемпотентно |
 | Настроить relay | Servers → Relay (каскад) | IP/SSH, exit-сервер, inbound, «Заполнить из exit» |
 | Выбрать exit inbound | Relay → exit-сервер + inbound ID (41) | Параметры читаются из 3x-ui, не из хардкода |
 | Включить SSH-туннель | Relay → «Exit за SSH-туннелем (127.0.0.1:2443)» | Upstream идёт через tunnel, а не напрямую |

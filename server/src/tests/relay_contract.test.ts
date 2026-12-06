@@ -90,3 +90,13 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   assert.ok(service.includes('127.0.0.1:2443:127.0.0.1:2443'), 'tunnel service неверный');
   assert.ok(service.includes('Restart=always'), 'tunnel service без Restart=always');
 });
+
+test('geo-routing: RU direct на relay и hook в update.sh', () => {
+  const script = read('scripts/apply_relay_geo_routing.py');
+  assert.ok(script.includes('geosite:category-ru'), 'нет geosite:category-ru');
+  assert.ok(script.includes('geoip:ru'), 'нет geoip:ru');
+  assert.ok(script.includes('77.88.8.8'), 'нет российского DNS');
+  assert.ok(script.includes('cascade-exit'), 'нет cascade catch-all');
+  const update = read('update.sh');
+  assert.ok(update.includes('apply_relay_geo_routing.py'), 'update.sh не применяет geo-routing');
+});

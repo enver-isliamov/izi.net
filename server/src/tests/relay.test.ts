@@ -36,7 +36,12 @@ test('buildRelayConfig: каскадный outbound и routing', () => {
   assert.equal(outbound.streamSettings.realitySettings.publicKey, upstream.publicKey);
   assert.equal(outbound.streamSettings.realitySettings.shortId, upstream.shortId);
   assert.equal(outbound.streamSettings.realitySettings.serverName, upstream.sni);
-  assert.equal(cfg.routing.rules[0].outboundTag, 'cascade-exit');
+  const rules = cfg.routing.rules as any[];
+  assert.ok(rules.some((rule) => rule.outboundTag === 'cascade-exit'), 'нет cascade catch-all');
+  assert.ok(rules.some((rule) => rule.outboundTag === 'direct' && rule.domain?.includes('geosite:category-ru')), 'нет RU-direct domain rule');
+  assert.ok(rules.some((rule) => rule.outboundTag === 'direct' && rule.ip?.includes('geoip:ru')), 'нет RU-direct ip rule');
+  assert.equal(cfg.dns.servers[0], '77.88.8.8');
+  assert.equal(cfg.outbounds.find((item: any) => item.tag === 'direct').settings.domainStrategy, 'UseIPv4');
   assert.equal(cfg.inbounds[0].listen, '127.0.0.1');
   assert.equal(cfg.inbounds[0].port, 10443);
   assert.equal(cfg.inbounds[0].settings.clients[0].id, relayUuid);

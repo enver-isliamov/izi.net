@@ -151,7 +151,7 @@ export function buildRelayConfig(p: {
   upstream?: RelayUpstream | null;
 }) {
   const outbounds: any[] = [
-    { protocol: 'freedom', tag: 'direct' },
+    { protocol: 'freedom', tag: 'direct', settings: { domainStrategy: 'UseIPv4' } },
     { protocol: 'blackhole', tag: 'block' },
   ];
   let routing: any = { rules: [] };
@@ -179,11 +179,27 @@ export function buildRelayConfig(p: {
         },
       },
     });
-    routing = { rules: [{ type: 'field', network: 'tcp,udp', outboundTag: 'cascade-exit' }] };
+    // RU-трафик выходит напрямую из Москвы и не попадает в Амстердам.
+    // geosite/geoip требуют geoip.dat/geosite.dat на relay (они уже установлены).
+    routing = {
+      domainStrategy: 'IPIfNonMatch',
+      domainMatcher: 'hybrid',
+      rules: [
+        { type: 'field', domain: ['geosite:category-ads-all'], outboundTag: 'block' },
+        { type: 'field', domain: ['geosite:category-ru'], outboundTag: 'direct' },
+        { type: 'field', ip: ['geoip:ru', 'geoip:private'], outboundTag: 'direct' },
+        { type: 'field', network: 'tcp,udp', outboundTag: 'cascade-exit' },
+      ],
+    };
   }
 
   return {
     log: { loglevel: 'warning' },
+    // Российский DNS первым: 1.1.1.1/8.8.8.8 с московского relay могут не отвечать.
+    dns: {
+      servers: ['77.88.8.8', '77.88.8.1', '8.8.8.8'],
+      queryStrategy: 'UseIPv4',
+    },
     inbounds: [{
       tag: 'relay-in',
       // 127.0.0.1: снаружи relay доступен через NAT 48390 → haproxy → 127.0.0.1:10443
