@@ -72,13 +72,15 @@ exit xray inbound 0.0.0.0:2443
 
 | Действие | Где | Результат |
 |---|---|---|
-| Обновить приложение из GitHub | Админка → «Обновить из GitHub» | `git_update.sh` → `update.sh`: сборка, рестарт, sync timer, tunnel, header-fix |
-| Настроить relay | Админка → Relay | IP/SSH, exit-сервер, inbound, «Заполнить из exit» |
+| Обновить приложение из GitHub | Dashboard / Maintenance → «Обновить из GitHub» | `git_update.sh` → `update.sh`: сборка, рестарт, sync timer, tunnel, header-fix |
+| Настроить relay | Servers → Relay (каскад) | IP/SSH, exit-сервер, inbound, «Заполнить из exit» |
 | Выбрать exit inbound | Relay → exit-сервер + inbound ID (41) | Параметры читаются из 3x-ui, не из хардкода |
 | Включить SSH-туннель | Relay → «Exit за SSH-туннелем (127.0.0.1:2443)» | Upstream идёт через tunnel, а не напрямую |
 | Принудительно ротировать ключи relay | Relay → чекбокс `forceRotate` | Меняет pbk/sid; старые профили ломаются до обновления подписки |
-| Управлять серверами/инбаундами | 3x-ui / Servers | Добавить WS/Reality/gRPC/XHTTP inbound |
-| Управлять подписками | Админка → Subscriptions | Состав устройств, срок, трафик |
+| Управлять серверами/инбаундами | Servers + 3x-ui | Добавить WS/Reality/gRPC/XHTTP inbound, health-check |
+| Управлять подписками | Users / Subscriptions | Состав устройств, срок, трафик |
+| Routing | Routing | Синхронизация правил на VLESS-инбаунды и Hysteria2 |
+| Диагностика | Tests / Maintenance | Проверки, логи, быстрые операции |
 | Смотреть статус каскада | Relay → результат provision | `cascade:true`, `probeDetails`, `exitIp` |
 
 ### Чего админка не может
