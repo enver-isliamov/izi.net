@@ -83,7 +83,7 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   for (const file of [
     'deploy/relay-tunnel/izinet-relay-tunnel.service',
     'deploy/relay-tunnel/install.sh',
-    'deploy/relay-tunnel/README.md',
+    'deploy/relay-tunnel/readme.md',
     'scripts/fix_exit_2443_header.py',
   ]) {
     assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
@@ -91,6 +91,18 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   const service = read('deploy/relay-tunnel/izinet-relay-tunnel.service');
   assert.ok(service.includes('127.0.0.1:2443:127.0.0.1:2443'), 'tunnel service неверный');
   assert.ok(service.includes('Restart=always'), 'tunnel service без Restart=always');
+  assert.ok(service.includes('ConnectTimeout=15'), 'tunnel service без ConnectTimeout=15');
+  assert.ok(service.includes('BatchMode=yes'), 'tunnel service без BatchMode=yes');
+});
+
+test('relay cf-ws script: валидация, Cloudflare WS и автооткат из бэкапа', () => {
+  const file = 'scripts/apply_relay_cf_cascade.py';
+  assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
+  const script = read(file);
+  assert.ok(script.includes('xray run -test'), 'нет xray run -test перед применением');
+  assert.ok(script.includes('izinet.online'), 'нет домена izinet.online');
+  assert.ok(script.includes('/izinet-ws'), 'нет пути /izinet-ws');
+  assert.ok(script.includes('shutil.copy2(backup_path, config_path)'), 'нет отката из бэкапа');
 });
 
 test('geo-routing: RU direct на relay и hook в update.sh', () => {

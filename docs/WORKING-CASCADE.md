@@ -1,32 +1,33 @@
 # Рабочая схема каскада izi.net
 
-**Статус:** WORKING, проверено 06.12.2026 10:39–10:43 MSK.  
+**Статус:** Миграция upstream на Cloudflare WS TLS (`RELAY-CASCADE-002`, 27.12.2026). Ранее работала схема с reverse SSH-туннелем (проверена 06.12.2026 10:39–10:43 MSK).  
 **Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.
 **Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2-сервер готов, но внешний UDP 443 не проходит.
 **Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
 **Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
-**Коммит:** `57d6b85` (`main`), app-контейнер `9c7c601` (требует пересборки для новых relay-профилей).
+**Ветка фикса:** `fix/relay-cf-ws-cascade` (основной upstream `cascade-exit` — Cloudflare WS TLS через `scripts/apply_relay_cf_cascade.py`).
 
 ## 1. Схема
 
 ```text
 Hiddify / Xray
-  │  VLESS Reality, flow=xtls-rprx-vision
+  │  VLESS Reality / gRPC / XHTTP / WS
   ▼
-104.143.201.3:48390  (NAT → haproxy → 127.0.0.1:10443)
+104.143.201.3:48390  (NAT → haproxy → 127.0.0.1:10443–10446)
   │
   ▼
-relay xray inbound 127.0.0.1:10443
-  │  outbound cascade-exit
-  ▼
-127.0.0.1:2443  (reverse SSH tunnel, инициирует exit)
-  │
-  ▼
-exit xray inbound 0.0.0.0:2443
-  │  Reality, tcpSettings.header.type=none
-  ▼
-89.125.17.44 → интернет
+relay xray inbounds (10443–10446)
+  ├─ RU (geosite:category-ru, geoip:ru) → direct (Москва)
+  └─ foreign → outbound cascade-exit (VLESS + WS + TLS, без flow/allowInsecure)
+        ▼
+  izinet.online:443/izinet-ws  (Cloudflare CDN)
+        ▼
+  exit nginx → izinet-ws.service (127.0.0.1:8080)
+        ▼
+  89.125.17.44 → интернет
 ```
+
+> **Устаревший upstream (заблокирован с 27.12.2026):** reverse SSH-туннель `exit → relay 127.0.0.1:2443` перестал работать после перезагрузки обоих серверов `06:51 UTC` — прямой TCP-payload (SSH banner, HTTP 80, TLS 443/2022/2088/2443) между `104.143.201.3` и `89.125.17.44` дропается на маршруте в обе стороны (см. `docs/ANTI_PATTERNS.md` №13).
 
 Клиент видит **89.125.17.44 (Амстердам)**, хотя подключается к московскому relay.
 
@@ -35,7 +36,8 @@ exit xray inbound 0.0.0.0:2443
 | Решение | Причина |
 |---|---|
 | `MSK_AMS` — первый линк подписки | Это единственный профиль, который гарантированно проходит через московский relay и даёт exit IP |
-| Reverse SSH tunnel exit→relay `127.0.0.1:2443` | Прямой TLS relay→exit блокируется на пути (TCP/ping проходят, TLS-рукопожатие зависает). Туннель инициирует exit, поэтому он проходит |
+| Cloudflare WS TLS (`izinet.online:443/izinet-ws`) для `cascade-exit` | Основной upstream с 27.12.2026: прямой TCP-payload (SSH/HTTP/TLS) между `104.143.201.3` и `89.125.17.44` блокируется в обе стороны; Cloudflare CDN проходит чисто (`HTTP 200`) |
+| Reverse SSH tunnel exit→relay `127.0.0.1:2443` *(заблокирован с 27.12.2026)* | Ранее обходил блокировку прямого TLS; с 27.12.2026 зависает на SSH banner exchange. В `izinet-relay-tunnel.service` добавлены `-o BatchMode=yes -o ConnectTimeout=15`, чтобы юнит не зависал |
 | `tcpSettings.header.type=none` на exit 2443 | Reality + `xtls-rprx-vision` несовместим с TCP HTTP header. С `http` relay получает ASCII `H` вместо VLESS |
 | `RELAY_CASCADE` в Supabase | Реальная строка настроек; `***` в старом коде был багом, из-за которого sync/подписка могли не видеть relay |
 | `relay_shared` в sync | Иначе cron удаляет общий UUID relay и клиенты получают `invalid request user id` |
@@ -192,16 +194,18 @@ curl -sS -o /dev/null -w '%{http_code}\n' -m 15 \
 ### Сервер
 
 ```bash
-# relay
-systemctl is-active xray
-ss -ltnp | grep 2443
+# relay (основная проверка каскада через Cloudflare WS)
+systemctl is-active xray haproxy
+curl -sS -m 15 --socks5-hostname 127.0.0.1:1080 https://api.ipify.org
+# Ожидаемо: 89.125.17.44 (не 104.143.201.3)
+curl -sS -m 10 -o /dev/null -w '%{http_code}\n' --socks5-hostname 127.0.0.1:1080 https://ya.ru
+# Ожидаемо: 302 (или 200/301)
 
 # exit
-systemctl is-active izinet-relay-tunnel.service izinet-relay-sync.timer
-ss -ltnp | grep 2443
+systemctl is-active izinet-ws.service nginx izinet-relay-sync.timer
 ```
 
-Для end-to-end проверки используется временный Xray-клиент (см. `izi-audit/live_probe_tunnel_2443.sh`): SOCKS → `127.0.0.1:2443` на relay → tunnel → exit; ожидаем `200` и `89.125.17.44`.
+Скрипт `scripts/apply_relay_cf_cascade.py` применяет перевод `cascade-exit` на Cloudflare WS TLS идемпотентно и сам запускает `xray run -test`, проверки `api.ipify.org` / `ya.ru` и автооткат при ошибке.
 
 ### Подписка
 
@@ -215,8 +219,9 @@ curl -sS -A 'Hiddify/2.0' https://izinet.online/api/sub/<id> | base64 -d
 
 | Компонент | Откат |
 |---|---|
+| Relay Cloudflare WS (`cascade-exit`) | `/usr/local/etc/xray/config.json.bak.cfws.<timestamp>` → `cp` обратно в `/usr/local/etc/xray/config.json` + `systemctl restart xray` |
 | Exit 2443 header | `/opt/izinet/xui-db/x-ui.db.bak.header.20261205-184530` → restore + `docker restart x3-ui` |
-| Relay config | `/usr/local/etc/xray/config.json.bak.tunnel.20261205-185129` → restore + `systemctl restart xray` |
+| Relay config (tunnel backup) | `/usr/local/etc/xray/config.json.bak.tunnel.20261205-185129` → restore + `systemctl restart xray` |
 | Relay settings | `/root/relay_settings.backup.20261205-185604.json` |
 | App | последний образ `izinet-izinet-app:pre-update-<timestamp>` из `docker images` |
 | Tunnel | `systemctl disable --now izinet-relay-tunnel.service` |

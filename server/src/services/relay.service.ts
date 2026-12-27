@@ -7,11 +7,14 @@ export interface RelayUpstream {
   host: string;
   port: number;
   uuid: string;
-  publicKey: string;
-  shortId: string;
+  transport?: 'reality' | 'ws-tls'; // по умолчанию 'reality'
+  publicKey?: string; // обязателен для 'reality', не нужен для 'ws-tls'
+  shortId?: string;   // обязателен для 'reality', не нужен для 'ws-tls'
   sni: string;
-  flow?: string; // 'xtls-rprx-vision' по умолчанию, 'none' если у клиента exit flow не задан
-  tunnel?: boolean; // exit доступен через reverse SSH tunnel на 127.0.0.1
+  flow?: string;      // 'xtls-rprx-vision' по умолчанию для 'reality', 'none' если у клиента exit flow не задан
+  wsPath?: string;    // для 'ws-tls', по умолчанию '/izinet-ws'
+  wsHost?: string;    // для 'ws-tls', по умолчанию sni
+  tunnel?: boolean;   // exit доступен через reverse SSH tunnel на 127.0.0.1
 }
 
 export interface RelayProvisionInput {
@@ -68,6 +71,7 @@ const RELAY_WS_CERT = '/etc/xray/certs/izinet.online.crt';
 const RELAY_WS_KEY = '/etc/xray/certs/izinet.online' + '.key';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HOST_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const WS_PATH_RE = /^\/[A-Za-z0-9._~/-]{0,128}$/;
 
 function shQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -93,6 +97,9 @@ export function isUuid(value: unknown): boolean {
 
 export function validateUpstream(upstream: RelayUpstream): string[] {
   const errors: string[] = [];
+  if (upstream.transport && !['reality', 'ws-tls'].includes(upstream.transport)) {
+    errors.push('upstream.transport: ожидается reality или ws-tls');
+  }
   if (upstream.tunnel) {
     if (String(upstream.host) !== '127.0.0.1') errors.push('upstream.host: для tunnel ожидается 127.0.0.1');
   } else if (!isValidHost(upstream.host)) {
@@ -100,13 +107,24 @@ export function validateUpstream(upstream: RelayUpstream): string[] {
   }
   if (!isValidPort(upstream.port)) errors.push('upstream.port: ожидается 1..65535');
   if (!isUuid(upstream.uuid)) errors.push('upstream.uuid: ожидается UUID');
+  if (!isValidHost(upstream.sni)) errors.push('upstream.sni: ожидается домен');
+
+  if (upstream.transport === 'ws-tls') {
+    if (upstream.wsPath !== undefined && !WS_PATH_RE.test(String(upstream.wsPath))) {
+      errors.push('upstream.wsPath: ожидается путь, начинающийся с /');
+    }
+    if (upstream.wsHost !== undefined && !isValidHost(upstream.wsHost)) {
+      errors.push('upstream.wsHost: ожидается IPv4 или домен');
+    }
+    return errors;
+  }
+
   if (!/^[A-Za-z0-9_-]{43}$/.test(String(upstream.publicKey || ''))) {
     errors.push('upstream.publicKey: ожидается 43-символьный base64url');
   }
   if (!/^[0-9a-f]{0,16}$/i.test(String(upstream.shortId || ''))) {
     errors.push('upstream.shortId: ожидается 0..16 hex-символов');
   }
-  if (!isValidHost(upstream.sni)) errors.push('upstream.sni: ожидается домен');
   if (upstream.flow && !['xtls-rprx-vision', 'none'].includes(upstream.flow)) {
     errors.push('upstream.flow: ожидается xtls-rprx-vision или none');
   }
@@ -159,28 +177,56 @@ export function buildRelayConfig(p: {
   let routing: any = { rules: [] };
 
   if (p.upstream) {
-    const flow = p.upstream.flow === 'none' ? undefined : (p.upstream.flow ?? 'xtls-rprx-vision');
-    outbounds.unshift({
-      tag: 'cascade-exit',
-      protocol: 'vless',
-      settings: {
-        vnext: [{
-          address: p.upstream.host,
-          port: p.upstream.port,
-          users: [{ id: p.upstream.uuid, encryption: 'none', ...(flow ? { flow } : {}) }],
-        }],
-      },
-      streamSettings: {
-        network: 'tcp',
-        security: 'reality',
-        realitySettings: {
-          serverName: p.upstream.sni,
-          fingerprint: 'chrome',
-          publicKey: p.upstream.publicKey,
-          shortId: p.upstream.shortId,
+    if (p.upstream.transport === 'ws-tls') {
+      // RELAY-CASCADE-002: VLESS + WS + TLS через Cloudflare CDN без flow и без allowInsecure.
+      outbounds.unshift({
+        tag: 'cascade-exit',
+        protocol: 'vless',
+        settings: {
+          vnext: [{
+            address: p.upstream.host,
+            port: p.upstream.port,
+            users: [{ id: p.upstream.uuid, encryption: 'none' }],
+          }],
         },
-      },
-    });
+        streamSettings: {
+          network: 'ws',
+          security: 'tls',
+          tlsSettings: {
+            serverName: p.upstream.sni,
+            fingerprint: 'chrome',
+            alpn: ['http/1.1'],
+          },
+          wsSettings: {
+            path: p.upstream.wsPath || '/izinet-ws',
+            host: p.upstream.wsHost || p.upstream.sni,
+          },
+        },
+      });
+    } else {
+      const flow = p.upstream.flow === 'none' ? undefined : (p.upstream.flow ?? 'xtls-rprx-vision');
+      outbounds.unshift({
+        tag: 'cascade-exit',
+        protocol: 'vless',
+        settings: {
+          vnext: [{
+            address: p.upstream.host,
+            port: p.upstream.port,
+            users: [{ id: p.upstream.uuid, encryption: 'none', ...(flow ? { flow } : {}) }],
+          }],
+        },
+        streamSettings: {
+          network: 'tcp',
+          security: 'reality',
+          realitySettings: {
+            serverName: p.upstream.sni,
+            fingerprint: 'chrome',
+            publicKey: p.upstream.publicKey,
+            shortId: p.upstream.shortId,
+          },
+        },
+      });
+    }
     // RU-трафик выходит напрямую из Москвы и не попадает в Амстердам.
     // geosite/geoip требуют geoip.dat/geosite.dat на relay (они уже установлены).
     routing = {
