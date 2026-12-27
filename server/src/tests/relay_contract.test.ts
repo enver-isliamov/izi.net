@@ -95,7 +95,7 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   assert.ok(service.includes('BatchMode=yes'), 'tunnel service без BatchMode=yes');
 });
 
-test('relay cf-ws script: валидация, Cloudflare WS и автооткат из бэкапа', () => {
+test('relay cf-ws script: валидация, Cloudflare WS, автооткат и fail-closed baseline', () => {
   const file = 'scripts/apply_relay_cf_cascade.py';
   assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
   const script = read(file);
@@ -103,6 +103,18 @@ test('relay cf-ws script: валидация, Cloudflare WS и автоотка�
   assert.ok(script.includes('izinet.online'), 'нет домена izinet.online');
   assert.ok(script.includes('/izinet-ws'), 'нет пути /izinet-ws');
   assert.ok(script.includes('shutil.copy2(backup_path, config_path)'), 'нет отката из бэкапа');
+  assert.ok(!script.includes('subprocess.run(["systemctl", "restart", "xray"], check=True)'), 'systemctl restart не должен падать по check=True до rollback()');
+  assert.ok(script.includes('direct relay IP baseline unavailable'), 'нет fail-closed отказа при недоступном direct_ip');
+});
+
+test('adminTests и update.sh: диагностика каскада и BatchMode=yes для SSH на relay', () => {
+  const adminTests = read('server/src/routes/adminTests.ts');
+  assert.ok(adminTests.includes('Каскад и Relay'), 'нет группы «Каскад и Relay» в adminTests.ts');
+  assert.ok(adminTests.includes('probeWsUpgrade'), 'нет проверки Cloudflare WS upgrade в adminTests.ts');
+  assert.ok(adminTests.includes('probeSshBanner'), 'нет проверки SSH-баннера Exit→Relay в adminTests.ts');
+  assert.ok(adminTests.includes('checkExitCascadeInbound'), 'нет проверки exit inbound :2443 в adminTests.ts');
+  const update = read('update.sh');
+  assert.ok(update.includes('BatchMode=yes'), 'в update.sh нет -o BatchMode=yes для SSH на relay');
 });
 
 test('geo-routing: RU direct на relay и hook в update.sh', () => {

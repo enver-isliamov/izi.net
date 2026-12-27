@@ -94,7 +94,7 @@ export default function AdminTests() {
 
       <AdminPageHeader
         title="Тесты панели"
-        description="Серверы, инбаунды, порты, клиенты, статистика, маршрутизация, гео и утечки."
+        description="Серверы, инбаунды, порты, клиенты, статистика, маршрутизация, каскад и relay, гео и утечки."
         onRefresh={() => void run()}
         refreshing={loading}
       />
