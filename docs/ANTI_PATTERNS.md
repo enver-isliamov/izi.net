@@ -192,6 +192,15 @@
 
 ---
 
+## ❌ АНТИПАТТЕРН 14: uTLS `fingerprint="chrome"` или нативный Go TLS (`fp=none`) для Cloudflare WS с московского Relay
+
+- **Что пробовали:** `cascade-exit` (VLESS + WS + TLS на `izinet.online:443/izinet-ws`) на московском relay (`Xray 26.10.31 / Go 1.27.4`) с `fingerprint: "chrome"` и без `fingerprint` (`fp=none`).
+- **Симптом:** `curl --socks5-hostname 127.0.0.1:1080 https://api.ipify.org` зависает по таймауту (`HTTP 000`, 10–15 с), в debug-логе Xray соединение останавливается на `dialing to tcp:izinet.online:443`.
+- **Первопричина (Root Cause):** uTLS `chrome` и нативный `crypto/tls` Go 1.24+/1.27 отправляют крупный постквантовый TLS ClientHello (`X25519MLKEM768`, разбивается на 2 TCP-сегмента), который дропается ТСПУ на маршруте Москва → Cloudflare.
+- **Правильное рабочее решение:** Использовать `fingerprint: "firefox"` для Cloudflare WS outbound (`scripts/apply_relay_cf_cascade.py`, `server/src/services/relay.service.ts`, `server/src/routes/config.ts`). Проверено 27.12.2026 на `VM-321079`: `fp=firefox` проходит за ~330 мс и возвращает `89.125.17.44` (`HTTP 200`).
+
+---
+
 ## 📝 ПРАВИЛО ДОБАВЛЕНИЯ НОВЫХ АНТИПАТТЕРНОВ
 
 Если при тестировании любого нового метода (например, нового SNI, другого транспорта, настройки Cloudflare Workers и т.д.) метод показывает неработоспособность в боевых условиях (в сетях РФ/Крыма):

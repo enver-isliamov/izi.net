@@ -316,6 +316,108 @@ export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; 
   };
 }
 
+export interface ServerInboundsEntry {
+  server: {
+    id?: string;
+    name?: string;
+    ip?: string;
+    domain?: string;
+    public_host?: string;
+    api_url?: string;
+  };
+  inbounds: any[];
+  loadError?: string;
+}
+
+export interface RelayExitRef {
+  exitHost?: string;
+  exitPort?: number;
+  tunnel?: boolean;
+}
+
+function normalizeHost(raw?: string): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  const withoutProto = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const hostPort = withoutProto.split('/')[0] || '';
+  if (hostPort.startsWith('[')) {
+    const end = hostPort.indexOf(']');
+    return end >= 0 ? hostPort.slice(1, end) : hostPort;
+  }
+  return hostPort.split(':')[0] || '';
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function serverMatchesHost(server: ServerInboundsEntry['server'], targetHost: string): boolean {
+  if (!targetHost) return false;
+  return [server.ip, server.domain, server.public_host].some(
+    (candidate) => normalizeHost(candidate) === targetHost
+  );
+}
+
+export function selectExitServerEntry(
+  entries: ServerInboundsEntry[],
+  relay: RelayExitRef | null,
+  localHostHint?: string
+): { entry: ServerInboundsEntry | null; reason?: string } {
+  if (!entries || entries.length === 0) {
+    return { entry: null, reason: 'нет активных VPN-серверов' };
+  }
+
+  const exitHost = normalizeHost(relay?.exitHost);
+  if (exitHost && !isLoopbackHost(exitHost)) {
+    const matched = entries.find((e) => serverMatchesHost(e.server, exitHost));
+    if (matched) return { entry: matched };
+    return {
+      entry: null,
+      reason: `настроенный exit-сервер (${relay?.exitHost}) не найден среди активных серверов`,
+    };
+  }
+
+  if (entries.length === 1) {
+    return { entry: entries[0] };
+  }
+
+  const hint = normalizeHost(localHostHint);
+  if (hint) {
+    const matched = entries.find((e) => serverMatchesHost(e.server, hint));
+    if (matched) return { entry: matched };
+  }
+
+  const localCandidates = entries.filter((e) => {
+    const api = String(e.server.api_url || '').toLowerCase();
+    return api.includes('x3-ui') || api.includes('127.0.0.1') || api.includes('localhost');
+  });
+  if (localCandidates.length === 1) {
+    return { entry: localCandidates[0] };
+  }
+
+  return {
+    entry: null,
+    reason: 'несколько активных серверов — невозможно однозначно определить exit-сервер (укажите exitHost в RELAY_CASCADE или PUBLIC_HOST)',
+  };
+}
+
+export function checkExitCascadeInboundForExit(
+  entries: ServerInboundsEntry[],
+  relay: RelayExitRef | null,
+  localHostHint?: string
+): { status: DiagStatus; detail: string } {
+  const { entry, reason } = selectExitServerEntry(entries, relay, localHostHint);
+  if (!entry) {
+    return { status: 'warn', detail: reason || 'exit-сервер не определён' };
+  }
+  const name = entry.server.name || entry.server.ip || entry.server.id || 'exit';
+  if (entry.loadError) {
+    return { status: 'fail', detail: `exit «${name}»: не удалось прочитать инбаунды (${entry.loadError})` };
+  }
+  const res = checkExitCascadeInbound(entry.inbounds);
+  return { status: res.status, detail: `exit «${name}»: ${res.detail}` };
+}
+
 export function parseHostCascadeSnapshot(raw: string): HostCascadeSnapshot {
   const map: Record<string, string> = {};
   for (const line of String(raw || '').split('\n')) {

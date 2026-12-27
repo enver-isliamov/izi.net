@@ -105,6 +105,7 @@ test('relay cf-ws script: валидация, Cloudflare WS, автооткат 
   assert.ok(script.includes('shutil.copy2(backup_path, config_path)'), 'нет отката из бэкапа');
   assert.ok(!script.includes('subprocess.run(["systemctl", "restart", "xray"], check=True)'), 'systemctl restart не должен падать по check=True до rollback()');
   assert.ok(script.includes('direct relay IP baseline unavailable'), 'нет fail-closed отказа при недоступном direct_ip');
+  assert.ok(script.includes('fingerprint: str = "firefox"'), 'дефолтный fingerprint должен быть firefox (Антипаттерн №14)');
 });
 
 test('adminTests и update.sh: диагностика каскада и BatchMode=yes для SSH на relay', () => {
@@ -112,7 +113,7 @@ test('adminTests и update.sh: диагностика каскада и BatchMod
   assert.ok(adminTests.includes('Каскад и Relay'), 'нет группы «Каскад и Relay» в adminTests.ts');
   assert.ok(adminTests.includes('probeWsUpgrade'), 'нет проверки Cloudflare WS upgrade в adminTests.ts');
   assert.ok(adminTests.includes('probeSshBanner'), 'нет проверки SSH-баннера Exit→Relay в adminTests.ts');
-  assert.ok(adminTests.includes('checkExitCascadeInbound'), 'нет проверки exit inbound :2443 в adminTests.ts');
+  assert.ok(adminTests.includes('checkExitCascadeInboundForExit'), 'проверка exit inbound :2443 должна быть привязана к настроенному exit-серверу');
   const update = read('update.sh');
   assert.ok(update.includes('BatchMode=yes'), 'в update.sh нет -o BatchMode=yes для SSH на relay');
 });

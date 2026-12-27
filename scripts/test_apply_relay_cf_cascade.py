@@ -96,6 +96,19 @@ class ApplyRelayCfCascadeTest(unittest.TestCase):
             self.assertTrue(mod.run_probes(1080))
 
     def test_build_cf_ws_outbound_fingerprint_and_no_legacy_fields(self):
+        ob_default = mod.build_cf_ws_outbound(
+            "izinet.online", 443, mod.DEFAULT_UUID, "izinet.online", "izinet.online", "/izinet-ws"
+        )
+        self.assertEqual(ob_default["streamSettings"]["tlsSettings"]["fingerprint"], "firefox")
+
+        with (
+            mock.patch.object(sys, "argv", ["apply_relay_cf_cascade.py"]),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop("CASCADE_WS_FINGERPRINT", None)
+            parsed = mod.parse_args()
+            self.assertEqual(parsed.fingerprint, "firefox")
+
         ob_ff = mod.build_cf_ws_outbound(
             "izinet.online", 443, mod.DEFAULT_UUID, "izinet.online", "izinet.online", "/izinet-ws", "firefox"
         )
