@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import {
+  checkExitCascadeInbound,
+  classifySshBannerResult,
+  classifyWsUpgradeResult,
+  parseHostCascadeSnapshot,
+  probeSshBanner,
+} from '../utils/cascadeDiag';
+
+function startTempServer(handler: (socket: net.Socket) => void): Promise<{ server: net.Server; port: number; close: () => Promise<void> }> {
+  return new Promise((resolve, reject) => {
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((sock) => {
+      sockets.add(sock);
+      sock.on('close', () => sockets.delete(sock));
+      handler(sock);
+    });
+    server.on('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      if (!addr || typeof addr === 'string') {
+        server.close();
+        reject(new Error('unexpected server address'));
+        return;
+      }
+      const close = () =>
+        new Promise<void>((res) => {
+          for (const s of sockets) s.destroy();
+          server.close(() => res());
+        });
+      resolve({ server, port: addr.port, close });
+    });
+  });
+}
+
+test('probeSshBanner: получает SSH-баннер и классифицирует как ok', async () => {
+  const { port, close } = await startTempServer((sock) => {
+    sock.write('SSH-2.0-OpenSSH_9.6p1 Ubuntu\r\n');
+    sock.end();
+  });
+  try {
+    const res = await probeSshBanner('127.0.0.1', port, 1500);
+    assert.equal(res.tcpConnected, true);
+    assert.equal(res.bannerReceived, true);
+    assert.ok(res.banner.startsWith('SSH-2.0-OpenSSH_9.6p1'));
+    const cls = classifySshBannerResult(res, '127.0.0.1', port, true);
+    assert.equal(cls.status, 'ok');
+  } finally {
+    await close();
+  }
+});
+
+test('probeSshBanner: открытый TCP без баннера ловит блокировку payload (Антипаттерн №13)', async () => {
+  const { port, close } = await startTempServer(() => {
+    // Имитируем дроп TCP-payload: соединение принято, но ответ не приходит.
+  });
+  try {
+    const res = await probeSshBanner('127.0.0.1', port, 250);
+    assert.equal(res.tcpConnected, true);
+    assert.equal(res.bannerReceived, false);
+    const failCls = classifySshBannerResult(res, '104.143.201.3', 48390, true);
+    assert.equal(failCls.status, 'fail');
+    assert.ok(failCls.detail.includes('Антипаттерн №13'));
+    const warnCls = classifySshBannerResult(res, '104.143.201.3', 48390, false);
+    assert.equal(warnCls.status, 'warn');
+    assert.ok(warnCls.detail.includes('Антипаттерн №13'));
+  } finally {
+    await close();
+  }
+});
+
+test('probeSshBanner: закрытый порт классифицируется как tcpConnected=false fail', async () => {
+  const { port, close } = await startTempServer((sock) => sock.destroy());
+  await close();
+
+  const res = await probeSshBanner('127.0.0.1', port, 1000);
+  assert.equal(res.tcpConnected, false);
+  assert.equal(res.bannerReceived, false);
+  const cls = classifySshBannerResult(res, '127.0.0.1', port, false);
+  assert.equal(cls.status, 'fail');
+});
+
+test('classifyWsUpgradeResult: корректно классифицирует все ключевые HTTP-статусы', () => {
+  assert.equal(classifyWsUpgradeResult({ upgraded: true, statusCode: 101, contentType: '', ms: 10 }).status, 'ok');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 400, contentType: '', ms: 10 }).status, 'warn');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 403, contentType: 'text/html', ms: 10 }).status, 'fail');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 404, contentType: 'text/plain', ms: 10 }).status, 'fail');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 200, contentType: 'text/html', ms: 10 }).status, 'fail');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 502, contentType: 'text/html', ms: 10 }).status, 'fail');
+  assert.equal(classifyWsUpgradeResult({ upgraded: false, statusCode: 0, contentType: '', error: 'timeout', ms: 6000 }).status, 'fail');
+});
+
+test('checkExitCascadeInbound: валидирует :2443 header.type и клиентов', () => {
+  assert.equal(checkExitCascadeInbound([]).status, 'warn');
+
+  const ok = checkExitCascadeInbound([
+    {
+      port: 2443,
+      enable: true,
+      streamSettings: JSON.stringify({ security: 'reality', tcpSettings: { header: { type: 'none' } } }),
+      settings: JSON.stringify({ clients: [{ email: 'relay-cascade', enable: true }] }),
+    },
+  ]);
+  assert.equal(ok.status, 'ok');
+
+  const httpHeader = checkExitCascadeInbound([
+    {
+      port: 2443,
+      enable: true,
+      streamSettings: { security: 'reality', tcpSettings: { header: { type: 'http' } } },
+      settings: { clients: [{ email: 'relay-cascade', enable: true }] },
+    },
+  ]);
+  assert.equal(httpHeader.status, 'fail');
+  assert.ok(httpHeader.detail.includes('fix_exit_2443_header.py'));
+});
+
+test('parseHostCascadeSnapshot: разбирает срез служб и усекает UUID до 8 символов', () => {
+  const snap = parseHostCascadeSnapshot([
+    'ws_service=active',
+    'ws_port8080=yes',
+    'ws_config=/izinet-ws|4a668db8-full-secret-uuid|1',
+    'nginx_service=active',
+    'nginx_ws_location=yes',
+    'tunnel_service=activating',
+    'sync_timer=active',
+    'sync_last=2026-12-27 sync ok',
+  ].join('\n'));
+
+  assert.equal(snap.wsService, 'active');
+  assert.equal(snap.wsPort8080, true);
+  assert.equal(snap.wsPath, '/izinet-ws');
+  assert.equal(snap.wsUuidPrefix, '4a668db8');
+  assert.equal(snap.wsClientsCount, 1);
+  assert.equal(snap.nginxService, 'active');
+  assert.equal(snap.nginxWsLocation, true);
+  assert.equal(snap.tunnelService, 'activating');
+  assert.equal(snap.syncTimer, 'active');
+  assert.equal(snap.syncLast, '2026-12-27 sync ok');
+  assert.ok(!JSON.stringify(snap).includes('full-secret-uuid'));
+});

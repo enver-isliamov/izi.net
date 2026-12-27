@@ -217,18 +217,18 @@ if (( ! DRY_RUN )); then
   if [[ -f scripts/apply_relay_geo_routing.py ]]; then
     RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
     log "Применяю geo-routing на relay ${RELAY_HOST}..."
-    ssh -p 48390 -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+    ssh -p 48390 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
       "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_geo_routing.py \
-      || warn "Geo-routing на relay не применён; проверьте SSH/конфиг relay"
+      || warn "Geo-routing на relay не применён (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
   fi
 
   # Multi-protocol relay: gRPC/XHTTP/WS inbounds + haproxy SNI routes.
   if [[ -f scripts/apply_relay_multiprotocol.py ]]; then
     RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
     log "Настраиваю multi-protocol relay ${RELAY_HOST}..."
-    ssh -p 48390 -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+    ssh -p 48390 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
       "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_multiprotocol.py \
-      || warn "Multi-protocol relay не настроен; проверьте SSH/haproxy relay"
+      || warn "Multi-protocol relay не настроен (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
   fi
 
   # WS Fallback: проверка активности службы Xray WS

@@ -37,6 +37,9 @@ UUID_RE = re.compile(
 PATH_RE = re.compile(r"^/[A-Za-z0-9._~/-]{0,128}$")
 
 
+ALLOWED_FINGERPRINTS = ("", "none", "chrome", "firefox", "safari", "ios", "edge")
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Переключение outbound cascade-exit на VLESS + WS + TLS через Cloudflare CDN"
@@ -48,6 +51,17 @@ def parse_args():
     parser.add_argument("--ws-host", dest="ws_host", default=os.environ.get("CASCADE_WS_HTTP_HOST", ""))
     parser.add_argument("--path", default=os.environ.get("CASCADE_WS_PATH", DEFAULT_PATH))
     parser.add_argument("--uuid", default=os.environ.get("CASCADE_WS_UUID", DEFAULT_UUID))
+    parser.add_argument(
+        "--fingerprint",
+        default=os.environ.get("CASCADE_WS_FINGERPRINT", "chrome"),
+        help="uTLS fingerprint (chrome, firefox, safari, ios, edge, none)",
+    )
+    parser.add_argument(
+        "--direct-ip",
+        dest="direct_ip",
+        default=os.environ.get("RELAY_DIRECT_IP", ""),
+        help="Явный IPv4 relay для проверки утечки в direct, если api.ipify.org/ifconfig.me недоступны",
+    )
     parser.add_argument(
         "--socks-port",
         dest="socks_port",
@@ -68,12 +82,14 @@ def is_ipv4(value: str) -> bool:
         return False
 
 
-def validate_args(args) -> tuple[str, str, str, str, int, str, int]:
+def validate_args(args) -> tuple[str, str, str, str, int, str, int, str, str]:
     host = (args.host or "").strip()
     sni = (args.sni or "").strip() or host
     ws_host = (args.ws_host or "").strip() or sni
     ws_path = (args.path or "").strip()
     uuid = (args.uuid or "").strip()
+    fingerprint = (getattr(args, "fingerprint", "chrome") or "").strip().lower()
+    direct_ip = (getattr(args, "direct_ip", "") or "").strip()
 
     if not host or any(ch.isspace() for ch in host):
         raise SystemExit("Ошибка: некорректный --host")
@@ -89,13 +105,34 @@ def validate_args(args) -> tuple[str, str, str, str, int, str, int]:
         raise SystemExit("Ошибка: --path должен начинаться с '/' и не содержать пробелов/спецсимволов")
     if not UUID_RE.match(uuid):
         raise SystemExit("Ошибка: некорректный --uuid")
+    if fingerprint not in ALLOWED_FINGERPRINTS:
+        raise SystemExit(
+            f"Ошибка: --fingerprint должен быть одним из {', '.join(fp or 'empty' for fp in ALLOWED_FINGERPRINTS)}"
+        )
+    if direct_ip and not is_ipv4(direct_ip):
+        raise SystemExit("Ошибка: --direct-ip должен быть валидным IPv4 адресом")
 
-    return host, sni, ws_host, ws_path, args.port, uuid, args.socks_port
+    return host, sni, ws_host, ws_path, args.port, uuid, args.socks_port, fingerprint, direct_ip
 
 
-def build_cf_ws_outbound(host: str, port: int, uuid: str, sni: str, ws_host: str, ws_path: str) -> dict:
+def build_cf_ws_outbound(
+    host: str,
+    port: int,
+    uuid: str,
+    sni: str,
+    ws_host: str,
+    ws_path: str,
+    fingerprint: str = "chrome",
+) -> dict:
     # RELAY-CASCADE-002: Без flow (Vision запрещён для WS) и без allowInsecure (убран в Xray 26.11+,
     # Cloudflare отдаёт валидный сертификат).
+    tls_settings: dict = {
+        "serverName": sni,
+        "alpn": ["http/1.1"],
+    }
+    fp = (fingerprint or "").strip().lower()
+    if fp and fp != "none":
+        tls_settings["fingerprint"] = fp
     return {
         "tag": "cascade-exit",
         "protocol": "vless",
@@ -116,11 +153,7 @@ def build_cf_ws_outbound(host: str, port: int, uuid: str, sni: str, ws_host: str
         "streamSettings": {
             "network": "ws",
             "security": "tls",
-            "tlsSettings": {
-                "serverName": sni,
-                "fingerprint": "chrome",
-                "alpn": ["http/1.1"],
-            },
+            "tlsSettings": tls_settings,
             "wsSettings": {
                 "path": ws_path,
                 "host": ws_host,
@@ -129,37 +162,51 @@ def build_cf_ws_outbound(host: str, port: int, uuid: str, sni: str, ws_host: str
     }
 
 
-def run_curl(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
+def run_curl(cmd: list[str], timeout: int = 20) -> tuple[int, str, str]:
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    return proc.returncode, (proc.stdout or "").strip()
+    return proc.returncode, (proc.stdout or "").strip(), (proc.stderr or "").strip()
 
 
-def run_probes(socks_port: int) -> bool:
+def detect_direct_ip() -> str:
+    for url in ("https://api.ipify.org", "https://ifconfig.me/ip"):
+        try:
+            rc, out, err = run_curl(["curl", "-4", "-sS", "-m", "6", url], timeout=10)
+            if rc == 0 and is_ipv4(out):
+                return out
+            print(f"warning: direct IP probe {url} failed (rc={rc}): {err or out}")
+        except Exception as exc:
+            print(f"warning: direct IP probe {url} exception: {exc}")
+    return ""
+
+
+def run_probes(socks_port: int, direct_ip_override: str = "") -> bool:
     socks = f"127.0.0.1:{socks_port}"
-    direct_ip = ""
-    try:
-        rc, out = run_curl(["curl", "-sS", "-m", "6", "https://api.ipify.org"], timeout=10)
-        if rc == 0 and is_ipv4(out):
-            direct_ip = out
-            print(f"direct relay IP: {direct_ip}")
-        else:
-            print("warning: could not determine direct relay IP")
-    except Exception as exc:
-        print(f"warning: direct IP check failed: {exc}")
+    direct_ip = (direct_ip_override or "").strip() or detect_direct_ip()
+    if direct_ip:
+        print(f"direct relay IP: {direct_ip}")
+    else:
+        # FIX-RELAY-CASCADE-003: Fail closed — без baseline IP нельзя отличить рабочий каскад от утечки в direct.
+        print(
+            "ERROR: direct relay IP baseline unavailable; refusing to mark cascade verified "
+            "(pass --direct-ip <IP> or --skip-probe)"
+        )
+        return False
 
     try:
-        rc, out = run_curl(
-            ["curl", "-sS", "-m", "15", "-w", "\n%{http_code}", "--socks5-hostname", socks, "https://api.ipify.org"],
+        rc, out, err = run_curl(
+            ["curl", "-4", "-sS", "-m", "15", "-w", "\n%{http_code}", "--socks5-hostname", socks, "https://api.ipify.org"],
             timeout=20,
         )
         lines = out.splitlines()
         http_code = lines[-1].strip() if lines else "000"
         body = "\n".join(lines[:-1]).strip() if len(lines) > 1 else ""
         print(f"foreign probe via {socks}: HTTP={http_code} BODY={body}")
+        if err:
+            print(f"foreign probe stderr: {err}")
         if rc != 0 or http_code != "200" or not is_ipv4(body):
             print("ERROR: foreign probe failed (expected HTTP 200 and valid IPv4)")
             return False
-        if direct_ip and body == direct_ip:
+        if body == direct_ip:
             print(f"ERROR: foreign probe returned relay IP ({body}), cascade is not routing via exit")
             return False
     except Exception as exc:
@@ -167,11 +214,13 @@ def run_probes(socks_port: int) -> bool:
         return False
 
     try:
-        rc, code = run_curl(
-            ["curl", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "--socks5-hostname", socks, "https://ya.ru"],
+        rc, code, err = run_curl(
+            ["curl", "-4", "-sS", "-m", "10", "-o", "/dev/null", "-w", "%{http_code}", "--socks5-hostname", socks, "https://ya.ru"],
             timeout=15,
         )
         print(f"RU-direct probe via {socks}: HTTP={code}")
+        if err:
+            print(f"RU-direct probe stderr: {err}")
         if rc != 0 or code not in ("200", "301", "302"):
             print(f"warning: RU-direct probe returned HTTP={code} (expected 200/301/302)")
     except Exception as exc:
@@ -197,7 +246,7 @@ def rollback(backup_path: str, config_path: str) -> None:
 
 def main() -> int:
     args = parse_args()
-    host, sni, ws_host, ws_path, port, uuid, socks_port = validate_args(args)
+    host, sni, ws_host, ws_path, port, uuid, socks_port, fingerprint, direct_ip = validate_args(args)
     config_path = args.config
 
     if not os.path.exists(config_path):
@@ -211,7 +260,7 @@ def main() -> int:
     if not any(rule.get("outboundTag") == "cascade-exit" for rule in rules):
         print("warning: no routing rule references outboundTag='cascade-exit'")
 
-    desired = build_cf_ws_outbound(host, port, uuid, sni, ws_host, ws_path)
+    desired = build_cf_ws_outbound(host, port, uuid, sni, ws_host, ws_path, fingerprint=fingerprint)
     outbounds = cfg.setdefault("outbounds", [])
     existing_idx = next((idx for idx, ob in enumerate(outbounds) if ob.get("tag") == "cascade-exit"), None)
     existing = outbounds[existing_idx] if existing_idx is not None else None
@@ -257,7 +306,7 @@ def main() -> int:
         shutil.copy2(config_path, backup_path)
         os.replace(tmp_path, config_path)
         print(f"backup: {backup_path}")
-        print(f"updated cascade-exit -> vless ws+tls {host}:{port}{ws_path} (sni={sni}, ws_host={ws_host})")
+        print(f"updated cascade-exit -> vless ws+tls {host}:{port}{ws_path} (sni={sni}, ws_host={ws_host}, fp={fingerprint or 'none'})")
     else:
         shutil.copy2(config_path, backup_path)
         print("cascade-exit already matches; proceeding due to --force")
@@ -266,7 +315,20 @@ def main() -> int:
         print("skipping systemctl restart and probes (--no-restart)")
         return 0
 
-    subprocess.run(["systemctl", "restart", "xray"], check=True)
+    # FIX-RELAY-CASCADE-003: не падать по check=True до rollback(), иначе relay останется с новым конфигом и упавшим xray.
+    restart_proc = subprocess.run(
+        ["systemctl", "restart", "xray"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if restart_proc.returncode != 0:
+        print(f"ERROR: systemctl restart xray failed (exit {restart_proc.returncode})", file=sys.stderr)
+        if restart_proc.stderr:
+            print(restart_proc.stderr.strip(), file=sys.stderr)
+        rollback(backup_path, config_path)
+        return 1
+
     time.sleep(2)
     active = subprocess.run(["systemctl", "is-active", "xray"], capture_output=True, text=True).stdout.strip()
     print(f"xray status: {active}")
@@ -278,7 +340,7 @@ def main() -> int:
         print("skipping live probes (--skip-probe)")
         return 0
 
-    if not run_probes(socks_port):
+    if not run_probes(socks_port, direct_ip_override=direct_ip):
         rollback(backup_path, config_path)
         return 1
 
