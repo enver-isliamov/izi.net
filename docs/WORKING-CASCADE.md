@@ -1,11 +1,11 @@
 # Рабочая схема каскада izi.net
 
-**Статус:** ✅ **Активен и проверен (27.12.2026 15:31 UTC, `RELAY-CASCADE-006`)** через **Gcore CDN Anycast (`92.223.84.84:443`, `SNI/Host: cdn.izinet.online`, `/izinet-ws`, `fp=firefox`)**. Замеры с московского Relay `104.143.201.3`: `api.ipify.org` → `89.125.17.44`, `google` `90 КБ` за `0.42 с`, `youtube` `910 КБ` за `0.63 с` (`1.43 МБ/с`), `500 КБ` за `0.54 с`, 6× параллельных `64 КБ` за `0.68–0.81 с`, RU-direct (`ya.ru`) → `HTTP 302`.  
+**Статус:** ✅ **Эталонная рабочая конфигурация (зафиксирована и подтверждена пользователем 27.12.2026, `RELAY-CASCADE-006` / `RELAY-CASCADE-007`)** через **Gcore CDN Anycast (`92.223.84.84:443`, `SNI/Host: cdn.izinet.online`, `/izinet-ws`, `fp=firefox`)**. Замеры с московского Relay `104.143.201.3`: `api.ipify.org` → `89.125.17.44`, `google` `90 КБ` за `0.42 с`, `youtube` `910 КБ` за `0.63 с` (`1.43 МБ/с`), `500 КБ` за `0.54 с`, 6× параллельных `64 КБ` за `0.68–0.81 с`, RU-direct (`ya.ru`) → `HTTP 302`.  
 **Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.
 **Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2-сервер готов, но внешний UDP 443 не проходит.
-**Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
-**Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
-**Ветка фикса:** `fix/relay-gcore-cascade-out-of-box` (дефолтный upstream `cascade-exit` — Gcore CDN Anycast WS TLS через `scripts/apply_relay_cf_cascade.py`).
+**Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2; Hiddify с ручным выбором `MSK_AMS`.  
+**Серверы:** relay `104.143.201.3` (Москва, `VM-321079`), exit `89.125.17.44` (Амстердам, `VM-846997`).  
+**Состояние в Git:** дефолт Gcore Anycast вмержен в `main` через **PR #89** (`539dd10`); документальная фиксация эталона и антипаттернов — ветка `docs/freeze-working-cascade-and-antipatterns`.
 
 ## 1. Схема
 
@@ -28,10 +28,32 @@ relay xray inbounds (10443–10446)
 ```
 
 > **Устаревшие upstream (заблокированы 27.12.2026):**
-> - Reverse SSH-туннель `exit → relay 127.0.0.1:2443`: прямой TCP-payload (SSH banner, HTTP 80, TLS 443/2022/2088/2443) между `104.143.201.3` и `89.125.17.44` дропается в обе стороны (`docs/ANTI_PATTERNS.md` №13).
-> - Cloudflare WS (`izinet.online`) и клиентский пул Gcore (`92.223.84.253`): попадают под 16КБ-лимит ТСПУ (`docs/ANTI_PATTERNS.md` №15).
+> - Reverse SSH-туннель `exit → relay 127.0.0.1:2443` и прямой TCP/UDP 443: полезная нагрузка между `104.143.201.3` и `89.125.17.44` дропается в обе стороны (`docs/ANTI_PATTERNS.md` №13).
+> - Cloudflare WS (`izinet.online`) и клиентский пул Gcore (`92.223.84.253`): попадают под 16КБ / 3.4КБ-лимит ТСПУ (`docs/ANTI_PATTERNS.md` №15).
 
 Клиент видит **89.125.17.44 (Амстердам)**, хотя подключается к московскому relay.
+
+### 1.1. Зафиксированные параметры рабочей конфигурации (baseline 27.12.2026)
+
+| Слой | Параметры (без секретов) |
+|---|---|
+| **Moscow Relay** (`VM-321079`, `104.143.201.3`, `eth0 mtu 1280`) | `haproxy` на `48390` → Xray `26.10.31 sp-ios` (`10443` `dl.google.com`, `10444` `www.microsoft.com`, `10445` `www.samsung.com`, `10446` `izinet.online`); geo-routing (`geosite:category-ru`, `geoip:ru` → `direct` Москва, DNS `77.88.8.8`/`77.88.8.1`/`8.8.8.8`, остальное → `cascade-exit`) |
+| **Outbound `cascade-exit`** | `VLESS + WS + TLS`, TCP host **`92.223.84.84:443`**, `SNI=cdn.izinet.online`, `Host=cdn.izinet.online`, `path=/izinet-ws`, `alpn=["http/1.1"]`, **`fingerprint="firefox"`**, без `flow`, без `allowInsecure` (дефолт в `scripts/apply_relay_cf_cascade.py`, автоприменение из `update.sh`, идемпотентно) |
+| **Gcore CDN + Cloudflare DNS** | Ресурс Gcore `2053554` (`izinet.gcorecdn.com`, тариф PAYG free 1 TB/мес), `Status: Active`, `Aliases: cdn.izinet.online`, `SSL: Let's Encrypt`, `WebSockets: on`, Origin `89.125.17.44:443` (HTTPS); Cloudflare DNS: `CNAME cdn.izinet.online → izinet.gcorecdn.com` строго **DNS only (серое облако)**; корневой `izinet.online` — **Proxied (оранжевое облако)** |
+| **Amsterdam Exit** (`VM-846997`, `89.125.17.44`) | `nginx :3443` (`/izinet-ws` → `izinet-ws.service` `127.0.0.1:8080`, `X-Backend-Server: izinet-app`); админ-тест `cascade-ws-gcore` в `/admin/tests` |
+| **Клиент Hiddify** | Профиль `MSK_AMS` вручную (не `Auto`/`balance`), `enable-fake-dns: true`, `enable-tls-fragment: false`, выключены `mixed-sni-case` и `enable-padding` |
+| **Запасной CDN на будущее** | Fastly (`151.101.0.223` / `185.199.108.133`, проверено с Relay: `110 КБ / 0.67 с` и `48 КБ / 1.62 с`) — резерв на случай ротации Anycast IP Gcore |
+
+### 1.2. Что проверено и НЕ работает (запрещено предлагать повторно)
+
+- **Прямой TCP/SSH/TLS/UDP 443 и reverse SSH-туннель `127.0.0.1:2443` Relay ↔ Exit** — TCP-payload дропается с 0 Б ответа, UDP 443 не проходит (`docs/ANTI_PATTERNS.md` №13).
+- **`fingerprint="chrome"` или `fp=none` на CDN WS outbound с Relay** — таймаут TLS ClientHello (`docs/ANTI_PATTERNS.md` №14).
+- **Cloudflare WS `izinet.online` с Relay** (все 3 IP `104.21.42.209` / `172.67.166.75` / `162.159.153.4`, `TLS 1.2`, альт-порты `8443/2053/2083/2087/2096`, `fragment=tlshello`/`1-3`) — жёсткий лимит ТСПУ ~16 КБ / `11 952–12 290 Б` тела (`docs/ANTI_PATTERNS.md` №15).
+- **Клиентский DNS-пул Gcore `92.223.84.253`** (`cdn.izinet.online` / `izinet.gcorecdn.com` по системному DNS) — зависает на `3 440 Б` (`docs/ANTI_PATTERNS.md` №15).
+- **Проверка каскада только по 12-байтному `api.ipify.org`** — скрывает 16КБ-лимит, обязателен throughput-тест `≥ 64 КБ` (`docs/ANTI_PATTERNS.md` №15).
+- **Мёртвый IP Cloudflare `104.16.132.229` (`NL3`)** — отдаёт `403 Forbidden` (`docs/ANTI_PATTERNS.md` №15).
+- **Gcore CDN без `Active` / `Aliases` / Let's Encrypt SSL / WebSockets или с оранжевым облаком в Cloudflare** — `tls: internal error` / возврат на 16КБ-лимит Cloudflare (`docs/ANTI_PATTERNS.md` №16).
+- **Hiddify:** `enable-tls-fragment: true`, `mixed-sni-case: true`, `enable-padding: true` (`AP-2`), `enable-fake-dns: false` (`AP-9`), режим `Auto`/`balance` (`AP-10`).
 
 ## 2. Почему схема именно такая
 
@@ -124,7 +146,7 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 
 | # | Профиль | Протокол | Результат | Причина |
 |---|---|---|---|---|
-| 1 | `MSK_AMS` | VLESS TCP Reality | **OK**, `200`, `89.125.17.44` | Рабочий каскад через relay + tunnel |
+| 1 | `MSK_AMS` | VLESS TCP Reality | **OK**, `200`, `89.125.17.44` | Рабочий каскад через relay + Gcore CDN Anycast WS (`92.223.84.84`) |
 | 2 | `izinet_OneD_Reality_IP` | VLESS TCP Reality, `:443` | FAIL, timeout | Прямой TLS к exit блокируется у текущего ISP |
 | 3 | `izinet_OneD_gRPC_IP` | VLESS gRPC, `:2022` | FAIL, timeout | Прямой TLS/gRPC к exit блокируется |
 | 4 | `izinet_OneD_XHTTP_IP` | VLESS XHTTP, `:2088` | FAIL, `POST ... EOF` | Прямой TLS/XHTTP к exit блокируется |
@@ -156,7 +178,7 @@ Hysteria2-сервер на relay поднят (`hysteria-relay.service`, UDP 44
 | Geo-routing relay | `update.sh` → `scripts/apply_relay_geo_routing.py` | RU → direct (Москва), foreign → cascade-exit; идемпотентно |
 | Настроить relay | Servers → Relay (каскад) | IP/SSH, exit-сервер, inbound, «Заполнить из exit» |
 | Выбрать exit inbound | Relay → exit-сервер + inbound ID (41) | Параметры читаются из 3x-ui, не из хардкода |
-| Включить SSH-туннель | Relay → «Exit за SSH-туннелем (127.0.0.1:2443)» | Upstream идёт через tunnel, а не напрямую |
+| Включить SSH-туннель *(устарело / заблокировано с 27.12.2026 — AP-13)* | Relay → «Exit за SSH-туннелем (127.0.0.1:2443)» | Upstream идёт через tunnel, а не напрямую; с 27.12.2026 прямой TCP-payload Relay↔Exit дропается |
 | Принудительно ротировать ключи relay | Relay → чекбокс `forceRotate` | Меняет pbk/sid; старые профили ломаются до обновления подписки |
 | Управлять серверами/инбаундами | Servers + 3x-ui | Добавить WS/Reality/gRPC/XHTTP inbound, health-check |
 | Управлять подписками | Users / Subscriptions | Состав устройств, срок, трафик |
@@ -196,18 +218,20 @@ curl -sS -o /dev/null -w '%{http_code}\n' -m 15 \
 ### Сервер
 
 ```bash
-# relay (основная проверка каскада через Cloudflare WS)
+# relay (основная проверка каскада через Gcore CDN Anycast WS 92.223.84.84)
 systemctl is-active xray haproxy
-curl -sS -m 15 --socks5-hostname 127.0.0.1:1080 https://api.ipify.org
+curl -4 -sS -m 15 --socks5-hostname 127.0.0.1:1080 https://api.ipify.org
 # Ожидаемо: 89.125.17.44 (не 104.143.201.3)
-curl -sS -m 10 -o /dev/null -w '%{http_code}\n' --socks5-hostname 127.0.0.1:1080 https://ya.ru
+curl -4 -sS -m 15 --socks5-hostname 127.0.0.1:1080 -o /dev/null -w 'HTTP=%{http_code} bytes=%{size_download}\n' 'https://speed.cloudflare.com/__down?bytes=65536'
+# Ожидаемо: HTTP=200 bytes=65536 (проверка отсутствия 16КБ-лимита ТСПУ)
+curl -4 -sS -m 10 -o /dev/null -w '%{http_code}\n' --socks5-hostname 127.0.0.1:1080 https://ya.ru
 # Ожидаемо: 302 (или 200/301)
 
 # exit
 systemctl is-active izinet-ws.service nginx izinet-relay-sync.timer
 ```
 
-Скрипт `scripts/apply_relay_cf_cascade.py` применяет перевод `cascade-exit` на Cloudflare WS TLS идемпотентно и сам запускает `xray run -test`, проверки `api.ipify.org` / `ya.ru` и автооткат при ошибке.
+Скрипт `scripts/apply_relay_cf_cascade.py` применяет перевод `cascade-exit` на Gcore CDN Anycast WS TLS (`92.223.84.84:443/izinet-ws`, `SNI/Host=cdn.izinet.online`, `fp=firefox`) идемпотентно и сам запускает `xray run -test`, проверки `api.ipify.org`, throughput `≥ 64 КБ`, `ya.ru` и автооткат при ошибке.
 
 ### Подписка
 
@@ -221,7 +245,7 @@ curl -sS -A 'Hiddify/2.0' https://izinet.online/api/sub/<id> | base64 -d
 
 | Компонент | Откат |
 |---|---|
-| Relay Cloudflare WS (`cascade-exit`) | `/usr/local/etc/xray/config.json.bak.cfws.<timestamp>` → `cp` обратно в `/usr/local/etc/xray/config.json` + `systemctl restart xray` |
+| Relay CDN WS (`cascade-exit`) | `/usr/local/etc/xray/config.json.bak.cfws.20261227-153145` (или более свежий `.bak.cfws.<timestamp>`) → `cp` обратно в `/usr/local/etc/xray/config.json` + `systemctl restart xray` |
 | Exit 2443 header | `/opt/izinet/xui-db/x-ui.db.bak.header.20261205-184530` → restore + `docker restart x3-ui` |
 | Relay config (tunnel backup) | `/usr/local/etc/xray/config.json.bak.tunnel.20261205-185129` → restore + `systemctl restart xray` |
 | Relay settings | `/root/relay_settings.backup.20261205-185604.json` |

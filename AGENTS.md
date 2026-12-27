@@ -59,9 +59,15 @@
 ---
 
 ## 🚫 7. РЕЕСТР НЕРАБОЧИХ МЕТОДОВ И АНТИПАТТЕРНОВ (Обязательно к прочтению)
-- **Файл реестра:** [`docs/ANTI_PATTERNS.md`](file:///root/Proshiv/izi.net/docs/ANTI_PATTERNS.md).
-- **Жесткое требование:** Перед предложением любых изменений в сетевой конфигурации, протоколах VPN (VLESS Reality, Hysteria2, WebSocket), DNS (Cloudflare) или параметрах TLS — **ОБЯЗАТЕЛЬНО** прочтите `docs/ANTI_PATTERNS.md`.
-- **Запрет возврата:** Категорически запрещено повторно предлагать методы, признанные нерабочими (серые облака для сайта, фрагментация TLS поверх Reality, SNI `gateway.icloud.com`, порт 24433 для Hysteria, дефолтный буфер Nginx preread).
+- **Файл реестра:** [`docs/ANTI_PATTERNS.md`](docs/ANTI_PATTERNS.md).
+- **Эталонная рабочая схема каскада (зафиксирована 27.12.2026):** [`docs/WORKING-CASCADE.md`](docs/WORKING-CASCADE.md) — `104.143.201.3:48390` → Gcore CDN Anycast `92.223.84.84:443/izinet-ws` (`SNI/Host=cdn.izinet.online`, `fp=firefox`) → `89.125.17.44` (`nginx :3443` → `izinet-ws.service` `:8080`).
+- **Жесткое требование:** Перед предложением любых изменений в сетевой конфигурации, протоколах VPN (VLESS Reality, Hysteria2, WebSocket), DNS (Cloudflare/Gcore) или параметрах TLS — **ОБЯЗАТЕЛЬНО** прочтите `docs/ANTI_PATTERNS.md` и `docs/WORKING-CASCADE.md`.
+- **Запрет возврата:** Категорически запрещено повторно предлагать методы, признанные нерабочими:
+  - серые облака для корневого сайта, фрагментация TLS поверх Reality (а также `mixed-sni-case` и `enable-padding` в Hiddify), SNI `gateway.icloud.com`, порт 24433 для Hysteria, дефолтный буфер Nginx preread;
+  - **(№13)** прямой TCP/SSH/TLS/UDP 443 и reverse SSH-туннель `127.0.0.1:2443` между московским Relay (`104.143.201.3`) и Exit (`89.125.17.44`);
+  - **(№14)** `fp=chrome` или `fp=none` для CDN WS outbound с московского Relay (использовать только `fp=firefox`);
+  - **(№15)** Cloudflare WS `izinet.online` с Relay (все IP, `TLS 1.2`, альт-порты `8443/2053/2083/2087/2096`, `fragment=tlshello`/`1-3`), клиентский DNS-пул Gcore `92.223.84.253` (лимит 16 КБ / 3.4 КБ ТСПУ), мёртвый IP `104.16.132.229` (`NL3`), а также проверка каскада только по `api.ipify.org` без throughput-теста `≥ 64 КБ`;
+  - **(№16)** Gcore CDN (`cdn.izinet.online`) без статуса `Active`, без `Aliases` / Let's Encrypt SSL / WebSockets в Gcore или с проксированным (оранжевым) CNAME в Cloudflare.
 - **Пополнение реестра:** Если в ходе работы любой метод/протокол оказывается заблокированным или нерабочим в сетях РФ — **НЕМЕДЛЕННО** зафиксируйте его в `docs/ANTI_PATTERNS.md` с описанием первопричины.
 
 ---

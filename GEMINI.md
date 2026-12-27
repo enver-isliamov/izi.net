@@ -5,6 +5,7 @@
 ## Key References:
 - `AGENTS.md` (Main specification)
 - `docs/ANTI_PATTERNS.md` (🚫 Реестр нерабочих методов и антипаттернов обхода блокировок — ЧИТАТЬ ОБЯЗАТЕЛЬНО)
+- `docs/WORKING-CASCADE.md` (✅ Зафиксированная рабочая схема каскада — эталон от 27.12.2026)
 - `docs/ARCHITECTURE.md` (System network & port routing)
 - `docs/MULTI_AGENT_GUIDE.md` (Cross-agent protocol)
 - `fix.md` (Fix log)

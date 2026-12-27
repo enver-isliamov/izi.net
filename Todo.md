@@ -160,6 +160,11 @@
 - [x] **Исправление QR-кодов для мгновенного сканирования**: Во всех разделах QR-код по умолчанию генерирует прямой протокольный ключ (`vless://`, `awg://`), который мгновенно распознается камерами v2rayNG, Happ, Hiddify и v2rayN без ошибок нераспознанного формата.
 - [x] **Починка VLESS с gRPC и XHTTP**: Снят несовместимый `flow=xtls-rprx-vision` с gRPC и XHTTP инбаундов, настроен `mode=gun` для gRPC и `mode=auto` для XHTTP, добавлена авто-оптимизация инбаундов по API 3x-ui с ротацией SNI на `www.cloudflare.com`.
 
+### Декабрь 2026: Стабилизация каскада Москва → Амстердам (Gcore CDN Anycast)
+- [x] **Перевод каскада на Gcore CDN Anycast (`92.223.84.84:443/izinet-ws`)**: Устранены блокировка прямого TCP/SSH/UDP 443 между Relay и Exit (`AP-13`), таймаут `fp=chrome`/`none` (`AP-14`) и 16КБ/3.4КБ-лимит ТСПУ на Cloudflare `izinet.online` и клиентском пуле Gcore `92.223.84.253` (`AP-15`); дефолт закреплён в `scripts/apply_relay_cf_cascade.py`, добавлены авто-хук в `update.sh` и тест `cascade-ws-gcore` в `/admin/tests` (PR #84, #87, #89).
+- [x] **Обязательный throughput-тест `≥ 64 КБ`**: `scripts/apply_relay_cf_cascade.py` выполняет проверку загрузки `≥ 64 КБ` с автооткатом при 16КБ-обрыве и fail-closed проверкой `direct_ip` baseline.
+- [x] **Фиксация эталона и антипаттернов (`RELAY-CASCADE-007`)**: Подтверждённая рабочая схема закреплена в `docs/WORKING-CASCADE.md`, а все нерабочие варианты (`AP-13`–`AP-16`, правка `AP-2`) внесены в `docs/ANTI_PATTERNS.md`, `AGENTS.md`, `GEMINI.md` и `CLAUDE.md`.
+
 ---
 
 ## 6. Актуальный бэклог и приоритеты (Next Priorities)
