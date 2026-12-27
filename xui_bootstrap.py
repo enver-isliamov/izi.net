@@ -8,13 +8,13 @@ import sqlite3
 import time
 
 DB_PATH = os.environ.get("XUI_DB_PATH", "/opt/izinet/xui-db/x-ui.db")
-SAFE_SERVER_NAMES = ["www.cloudflare.com"]
+SAFE_SERVER_NAMES = ["izinet.online", "www.izinet.online"]
+# Резолверы без РФ (Яндекс DoH/DNS убраны — это российские адреса). Опроса A-записей достаточно:
+# IPv6-выход не нужен и только создаёт риск утечки мимо туннеля.
 SAFE_DNS_SERVERS = [
-    "localhost",
-    "https://dns.adguard-dns.com/dns-query",
-    "https://dns.yandex.ru/dns-query",
-    "94.140.14.14",
-    "77.88.8.8",
+    "https://1.1.1.1/dns-query",
+    "https://dns.quad9.net/dns-query",
+    "8.8.8.8",
     "9.9.9.9",
 ]
 FALLBACKS = [
@@ -125,7 +125,7 @@ def default_stream_settings(private_key, public_key):
         "realitySettings": {
             "show": False,
             "xver": 0,
-            "dest": "www.cloudflare.com:443",
+            "dest": "host.docker.internal:3443",
             "serverNames": SAFE_SERVER_NAMES,
             "privateKey": private_key,
             "publicKey": public_key,
@@ -136,7 +136,7 @@ def default_stream_settings(private_key, public_key):
             "settings": {
                 "publicKey": public_key,
                 "fingerprint": "chrome",
-                "serverName": "www.microsoft.com",
+                "serverName": "izinet.online",
                 "spiderX": "/",
             },
         },
@@ -169,7 +169,7 @@ def normalize_reality(stream_settings):
         stream_settings["realitySettings"] = reality
         changed = True
     names = reality.get("serverNames")
-    if not isinstance(names, list) or not names or any("google" in str(name).lower() for name in names):
+    if not isinstance(names, list) or not names or any("google" in str(name).lower() or "cloudflare" in str(name).lower() for name in names):
         reality["serverNames"] = SAFE_SERVER_NAMES
         changed = True
     for key in ("dest", "target"):
@@ -244,6 +244,23 @@ def ensure_default_inbound(cursor):
         [values[col] for col in insert_cols],
     )
     return 1
+
+
+def cleanup_conflicting_wg_inbound(cursor):
+    """Удаляет входящие соединения WireGuard из 3x-ui, так как AmneziaWG работает изолированно на хосте."""
+    if not table_exists(cursor, "inbounds"):
+        return 0
+    cursor.execute("""
+        DELETE FROM inbounds 
+        WHERE protocol='wireguard' 
+           OR port IN (51820, 51821) 
+           OR remark LIKE '%wireguard%' 
+           OR remark LIKE '%amnezia%';
+    """)
+    deleted = cursor.rowcount
+    if deleted > 0:
+        print(f"xui-bootstrap: removed {deleted} conflicting wireguard/amnezia inbound(s) (AWG is host-managed)")
+    return deleted
 
 
 def patch_inbounds(cursor):
@@ -324,9 +341,10 @@ def patch_xray_template(cursor):
     updated = 0
     if not row or not row[1] or row[1] == '{}':
         config = {
-            "dns": {"servers": SAFE_DNS_SERVERS},
+            "dns": {"servers": SAFE_DNS_SERVERS, "queryStrategy": "UseIPv4", "disableFallback": True},
+            "routing": {"domainStrategy": "IPIfNonMatch"},
             "outbounds": [
-                {"protocol": "freedom", "tag": "direct"},
+                {"protocol": "freedom", "tag": "direct", "settings": {"domainStrategy": "UseIPv4"}},
                 {"protocol": "blackhole", "tag": "blocked"}
             ]
         }
@@ -340,9 +358,19 @@ def patch_xray_template(cursor):
         if dns.get("servers") != SAFE_DNS_SERVERS:
             dns["servers"] = SAFE_DNS_SERVERS
             changed = True
+        if dns.get("queryStrategy") != "UseIPv4":
+            dns["queryStrategy"] = "UseIPv4"
+            changed = True
+        if dns.get("disableFallback") is not True:
+            dns["disableFallback"] = True
+            changed = True
+        routing = config.setdefault("routing", {})
+        if routing.get("domainStrategy") != "IPIfNonMatch":
+            routing["domainStrategy"] = "IPIfNonMatch"
+            changed = True
         if not config.get("outbounds") or len(config["outbounds"]) == 0:
             config["outbounds"] = [
-                {"protocol": "freedom", "tag": "direct"},
+                {"protocol": "freedom", "tag": "direct", "settings": {"domainStrategy": "UseIPv4"}},
                 {"protocol": "blackhole", "tag": "blocked"}
             ]
             changed = True
@@ -367,13 +395,14 @@ def main():
             set_setting(cursor, "externalTraffic", "false")
             set_setting(cursor, "externalTrafficInformURI", "")
         created = ensure_default_inbound(cursor)
+        cleaned_wg = cleanup_conflicting_wg_inbound(cursor)
         inbound_updates = patch_inbounds(cursor)
         broken_disabled = disable_broken_inbounds(cursor)
         xray_updates = patch_xray_template(cursor)
         conn.commit()
         print(
             "xui-bootstrap: repaired persistent 3x-ui DB "
-            f"(created_inbounds={created}, updated_inbounds={inbound_updates}, "
+            f"(created_inbounds={created}, cleaned_wg={cleaned_wg}, updated_inbounds={inbound_updates}, "
             f"broken_disabled={broken_disabled}, xray_template={xray_updates})"
         )
     finally:

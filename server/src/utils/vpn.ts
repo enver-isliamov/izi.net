@@ -41,3 +41,35 @@ export function parseVpnDevices(configStr: string | null, rootExpiresAt?: string
     };
   });
 }
+
+
+// --- VLESS: фильтр портов, опубликованных наружу (docker-compose/ufw) ---
+// Настройка PUBLIC_VLESS_PORTS: '443,2088' (CSV). Нет настройки -> все порты (прежнее поведение).
+export async function getPublishedVlessPorts(): Promise<number[] | null> {
+  try {
+    const { supabase } = await import('../services/supabase');
+    const { data } = await supabase.from('settings').select('value').eq('key', 'PUBLIC_VLESS_PORTS').maybeSingle();
+    const csv = data?.value?.trim();
+    if (!csv) return null;
+    const ports = csv.split(',').map((x: string) => parseInt(x.trim(), 10)).filter((n: number) => Number.isFinite(n) && n > 0);
+    return ports.length ? ports : null;
+  } catch { return null; }
+}
+
+
+/** Адрес заведомо не может быть внешним VPN-сервером: docker-сеть или локальный диапазон. */
+export function isUnroutableHost(host?: string | null): boolean {
+  if (!host) return true;
+  const value = String(host).trim();
+  if (/^(localhost|x3-ui|izinet-app)$/i.test(value)) return true;
+  const m = value.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!m) return false; // доменное имя — считаем пригодным
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  if (a === 10 || a === 127) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 0) return true;
+  return false;
+}

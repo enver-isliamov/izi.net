@@ -9,3 +9,11 @@ coverage/
 !.env.example
 
 .read only/Терминал.txt
+
+# служебные бэкапы правок (создаются инструментами, в репозиторий не идут)
+*.bak-*
+*.bak
+
+# Python bytecode
+__pycache__/
+*.pyc

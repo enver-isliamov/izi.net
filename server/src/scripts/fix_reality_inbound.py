@@ -17,8 +17,8 @@ if not os.path.exists(DB_PATH):
         DB_PATH = os.path.abspath(alt)
 
 TARGET_PORT = 443
-CORRECT_SERVER_NAMES = ["www.cloudflare.com"]
-CORRECT_TARGET = "host.docker.internal:3443"
+CORRECT_SERVER_NAMES = ["dl.google.com"]
+CORRECT_TARGET = "dl.google.com:443"
 CORRECT_FINGERPRINT = "chrome"
 
 def find_reality_inbound(cursor):

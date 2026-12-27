@@ -5,8 +5,6 @@ dotenv.config();
 process.on('uncaughtException', (err) => console.error('🔥 [CRITICAL] Exception:', err));
 process.on('unhandledRejection', (reason) => console.error('🔥 [CRITICAL] Rejection:', reason));
 
-process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-
 import express from 'express';
 import cors from 'cors';
 import path from 'path';
@@ -14,9 +12,11 @@ import axios from 'axios';
 import { checkDatabase } from './services/supabase';
 import { botService } from './services/bot.service';
 import { MaintenanceService } from './services/maintenance.service';
+import { NotificationService } from './services/notification.service';
 import { RoutingService } from './services/routing.service';
 
 import adminRoutes from './routes/admin';
+import adminTestsRoutes from './routes/adminTests';
 import paymentRoutes from './routes/payments';
 import userRoutes from './routes/user';
 import configRoutes from './routes/config';
@@ -24,7 +24,7 @@ import { authenticateUser } from './utils/auth';
 
 const app = express();
 app.set('trust proxy', 1);
-const PORT = parseInt(process.env.PORT || '3005');
+const PORT = Number(process.env.PORT) || (process.env.NODE_ENV === 'production' || process.env.IS_DOCKER ? 3005 : 3000);
 
 app.use(cors());
 app.use(express.json());
@@ -62,6 +62,17 @@ const adminLimiter = rateLimit({
   message: { error: 'Too many admin requests, please try again later.' }
 });
 
+// Синхронизация подписки/трафика — только для авторизованных и не чаще 10 раз за 5 минут.
+const syncLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Sync is rate-limited, try again later.' }
+});
+
+app.use(['/api/subscription/sync-servers', '/api/subscription/sync-traffic', '/api/sync-servers', '/api/sync-traffic'], syncLimiter);
+
 app.use('/api/subscription/buy', authLimiter);
 app.use('/api/pay/create', authLimiter);
 app.use('/api/admin', adminLimiter);
@@ -69,7 +80,10 @@ app.use('/api', generalLimiter);
 app.use('/api', userRoutes);
 app.use('/api', configRoutes);
 app.use('/api/subscription', configRoutes);
+app.use('/subscription', configRoutes);
+app.use('/sub', configRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/admin', adminTestsRoutes);
 app.use('/api/pay', paymentRoutes);
 
 // --- УНИВЕРСАЛЬНЫЙ SUPABASE PROXY ---
@@ -120,21 +134,13 @@ async function supabaseProxyHandler(req: any, res: any) {
   }
 }
 
-const distPath = path.join(process.cwd(), 'dist');
-app.use(express.static(distPath));
-
-app.get('*', (req, res) => {
-  if (req.url.startsWith('/api')) return res.status(404).json({ error: 'Not found' });
-  res.sendFile(path.join(distPath, 'index.html'));
-});
-
 async function regenerateAllVlessLinks() {
   try {
     const { supabase } = await import('./services/supabase');
     const { getXuiForServer } = await import('./services/xui.service');
-    const { parseVpnDevices } = await import('./utils/vpn');
+    const { parseVpnDevices, getPublishedVlessPorts } = await import('./utils/vpn');
 
-    const { data: subs } = await supabase.from('subscriptions').select('*').in('status', ['active', 'limited']);
+    const { data: subs } = await supabase.from('subscriptions').select('*').in('status', ['active', 'limited', 'trial']);
     if (!subs || subs.length === 0) return;
 
     const { data: activeServers } = await supabase.from('vpn_servers').select('*').eq('is_active', true);
@@ -152,10 +158,11 @@ async function regenerateAllVlessLinks() {
             try {
               const { instance } = await getXuiForServer(server.id);
               const inbounds = await instance.getInbounds();
+              const pubPorts = await getPublishedVlessPorts();
               const realityInbounds = inbounds.filter((ib: any) => {
                 try {
                   const ss = typeof ib.streamSettings === 'string' ? JSON.parse(ib.streamSettings) : (ib.streamSettings || {});
-                  return ss.security === 'reality' && ib.enable !== false;
+                  return ss.security === 'reality' && ib.enable !== false && (!pubPorts || pubPorts.includes(ib.port));
                 } catch { return false; }
               });
               for (const ri of realityInbounds) {
@@ -235,17 +242,47 @@ async function autoDetectServerFields() {
 }
 
 async function start() {
-  console.log('🚀 [BOOT] Проверка Supabase...');
-  const dbOk = await checkDatabase();
-  if (dbOk) {
-    botService.init();
-    MaintenanceService.init();
-    autoDetectServerFields().catch(e => console.error('❌ [BOOT] autoDetect failed:', e.message));
-    RoutingService.restoreAllPanelsFromBackup().catch(e => console.error('❌ [BOOT] Restore failed:', e.message));
-    setTimeout(() => regenerateAllVlessLinks(), 15000);
+  // Vite middleware for development, static dist for production
+  if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.join(process.cwd(), 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (req, res) => {
+      if (req.url.startsWith('/api')) return res.status(404).json({ error: 'Not found' });
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
   }
-  app.listen(PORT, '0.0.0.0', () => console.log('✅ [BOOT] Сервер запущен на порту ' + PORT));
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log('✅ [BOOT] Сервер запущен на http://0.0.0.0:' + PORT);
+
+    // Background initialization tasks
+    (async () => {
+      try {
+        console.log('🚀 [BOOT] Проверка Supabase...');
+        const dbOk = await checkDatabase();
+        if (dbOk) {
+          botService.init();
+          MaintenanceService.init();
+NotificationService.init();
+          autoDetectServerFields().catch(e => console.error('❌ [BOOT] autoDetect failed:', e.message));
+          RoutingService.restoreAllPanelsFromBackup().catch(e => console.error('❌ [BOOT] Restore failed:', e.message));
+          setTimeout(() => regenerateAllVlessLinks(), 15000);
+        }
+      } catch (err: any) {
+        console.warn('⚠️ [BOOT] Background initialization error:', err?.message);
+      }
+    })();
+  });
 }
 
-start().catch(err => process.exit(1));
+start().catch(err => {
+  console.error('🔥 [BOOT] Critical error in start():', err);
+});
 

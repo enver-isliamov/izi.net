@@ -16,12 +16,13 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/lib/supabase';
+import axios from 'axios';
 import { toast } from 'sonner';
 import { useAppConfig } from '@/hooks/useAppConfig';
 import { useNavigate } from 'react-router-dom';
 
 export default function Referrals() {
-  const { user } = useAuth();
+  const { user, session } = useAuth();
   const navigate = useNavigate();
   const { telegramBotName } = useAppConfig();
   const [userData, setUserData] = useState<any>(null);
@@ -35,38 +36,51 @@ export default function Referrals() {
       try {
         const [
           { data: userRes, error: userErr },
-          { data: refRes, error: refErr }
+          { data: refRes }
         ] = await Promise.all([
           supabase.from('users').select('*').eq('id', user.id).single(),
-          supabase.from('referrals').select('*').eq('referrer_id', user.id)
+          Promise.resolve(supabase.from('referrals').select('*').eq('referrer_id', user.id)).catch(() => ({ data: [] as any[] }))
         ]);
 
         if (userErr && userErr.code !== 'PGRST116') {
-          console.error('Error fetching user:', userErr);
-          toast.error('Ошибка при загрузке данных профиля');
-        }
-        if (refErr) {
-          console.error('Error fetching referrals:', refErr);
-          toast.error('Ошибка при загрузке списка рефералов');
+          console.warn('Error fetching user:', userErr);
         }
 
         let currentUserData = userRes;
 
-        // If user document exists but has no referral code, generate one
+        // Реферальный код выдаёт сервер
         if (currentUserData && !currentUserData.referral_code) {
-          const newCode = Math.random().toString(36).substring(2, 8).toUpperCase();
-          const { error: updateErr } = await supabase
-            .from('users')
-            .update({ referral_code: newCode })
-            .eq('id', user.id);
-            
-          if (!updateErr) {
-            currentUserData.referral_code = newCode;
+          try {
+            const { data: ensureRes } = await axios.post('/api/user/referral/ensure', {}, {
+              headers: { Authorization: `Bearer ${session?.access_token}` }
+            });
+            if (ensureRes?.referral_code) currentUserData.referral_code = ensureRes.referral_code;
+          } catch (e) {
+            console.warn('Не удалось выдать реферальный код', e);
           }
         }
 
+        let refList = refRes || [];
+        if (!refList.length) {
+          try {
+            const { data: referredUsers } = await supabase.from('users').select('id, created_at').eq('referred_by', user.id);
+            if (referredUsers && referredUsers.length > 0) {
+              const { data: bonusTxs } = await supabase.from('transactions').select('amount').eq('user_id', user.id).eq('type', 'referral_bonus');
+              const totalBonus = (bonusTxs || []).reduce((acc: number, tx: any) => acc + (Number(tx.amount) || 0), 0);
+              refList = referredUsers.map((u: any, idx: number) => ({
+                id: u.id,
+                referrer_id: user.id,
+                referred_user_id: u.id,
+                status: 'active',
+                commission_earned: idx === 0 ? totalBonus : 0,
+                created_at: u.created_at
+              }));
+            }
+          } catch (_) {}
+        }
+
         setUserData(currentUserData);
-        setReferrals(refRes || []);
+        setReferrals(refList);
       } catch (error) {
         console.error('Referral data fetch error:', error);
         toast.error('Проблема с сетью при получении данных');

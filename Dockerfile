@@ -1,4 +1,4 @@
-# Этап сборки (Builder)
+﻿# Этап сборки (Builder)
 FROM node:20-alpine AS builder
 WORKDIR /app
 
@@ -31,15 +31,14 @@ RUN npm run build
 FROM node:20-alpine
 WORKDIR /app
 
-# Docker CLI for container restart (restart x3-ui after config changes)
-RUN apk add --no-cache docker-cli
+# Docker CLI and Docker Compose for container management (update & restart x3-ui)
+RUN apk add --no-cache docker-cli docker-cli-compose
 
 # Копируем результат сборки
 COPY --from=builder /app ./
 
 # Настройки среды
 ENV NODE_ENV=production
-ENV NODE_TLS_REJECT_UNAUTHORIZED=0
 
 EXPOSE 3005
 

@@ -1,0 +1,14 @@
+[Unit]
+Description=izinet exit -> relay SSH tunnel for VPN cascade
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=5
+ExecStart=/usr/bin/ssh -N -R 127.0.0.1:2443:127.0.0.1:2443 -p 48390 -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=no root@104.143.201.3
+StandardOutput=append:/var/log/izinet/relay-tunnel.log
+StandardError=append:/var/log/izinet/relay-tunnel.log
+
+[Install]
+WantedBy=multi-user.target

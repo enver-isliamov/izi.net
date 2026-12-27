@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Users, Search, Shield, UserX, UserCheck, ShieldAlert, Server, History, Trash2, Key, Plus, QrCode, RefreshCw, Copy, UserPlus } from 'lucide-react';
+import { Users, Search, Shield, UserX, UserCheck, ShieldAlert, Server, History, Trash2, Key, Plus, QrCode, RefreshCw, Copy, UserPlus, CalendarPlus, Download } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import axios from 'axios';
 import { toast } from 'sonner';
 import { cn, copyToClipboard } from '@/lib/utils';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AdminNav } from '@/components/admin/AdminNav';
+import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { UserHistoryModal } from '@/components/admin/UserHistoryModal';
 import { CreateUserModal } from '@/components/admin/CreateUserModal';
 import { QRCodeSVG } from 'qrcode.react';
@@ -33,9 +34,28 @@ export default function AdminUsers() {
   const [subCreateUser, setSubCreateUser] = useState<any>(null);
   const [subCreateData, setSubCreateData] = useState({
     serverId: '',
-    periodMonths: '1',
+    planType: 'basic' as 'basic' | 'trial',
+    durationUnit: 'months' as 'days' | 'months',
+    periodValue: '1',
+    deviceLimit: '2',
     trafficLimitGb: '0'
   });
+
+  // ADMIN-014: продление подписки из карточки пользователя
+  const [extendUser, setExtendUser] = useState<any>(null);
+  const [extendMonths, setExtendMonths] = useState('1');
+  const [isExtending, setIsExtending] = useState(false);
+  const [extendResetTraffic, setExtendResetTraffic] = useState(false);
+
+  // Предпросмотр нового срока: max(сейчас, текущий срок) + N месяцев
+  const extendPreviewDate = (() => {
+    const current = extendUser?.active_subscription?.expires_at
+      ? new Date(extendUser.active_subscription.expires_at).getTime()
+      : 0;
+    const start = Math.max(Date.now(), current);
+    const m = parseInt(extendMonths, 10) || 1;
+    return new Date(start + m * 30 * 24 * 60 * 60 * 1000);
+  })();
 
   useEffect(() => {
     if (servers.length > 0 && !subCreateData.serverId) {
@@ -48,6 +68,9 @@ export default function AdminUsers() {
     try {
       const payload = {
         ...subCreateData,
+        days: subCreateData.durationUnit === 'days' ? parseInt(subCreateData.periodValue) || 3 : (parseInt(subCreateData.periodValue) || 1) * 30,
+        periodMonths: subCreateData.durationUnit === 'months' ? subCreateData.periodValue : Math.ceil((parseInt(subCreateData.periodValue) || 3) / 30),
+        deviceLimit: parseInt(subCreateData.deviceLimit) || 2,
         trafficLimitMb: subCreateData.trafficLimitGb ? String(parseFloat(subCreateData.trafficLimitGb) * 1024) : '0'
       };
       await axios.post(`/api/admin/users/${subCreateUser.id}/subscription`, payload, {
@@ -58,6 +81,52 @@ export default function AdminUsers() {
       fetchData();
     } catch (err: any) {
       toast.error('Ошибка: ' + (err.response?.data?.error || err.message));
+    }
+  };
+
+  const handleUpdateDeviceLimit = async (userId: string, currentLimit: number) => {
+    const val = prompt('Укажите лимит устройств (от 1 до 20):', String(currentLimit || 2));
+    if (!val) return;
+    const num = parseInt(val, 10);
+    if (isNaN(num) || num < 1 || num > 20) {
+      toast.error('Лимит должен быть числом от 1 до 20');
+      return;
+    }
+    try {
+      await axios.put(`/api/admin/users/${userId}`, { device_limit: num }, {
+        headers: { Authorization: `Bearer ${session?.access_token}` }
+      });
+      toast.success(`Лимит устройств изменен на ${num}`);
+      fetchData();
+    } catch (err: any) {
+      toast.error('Ошибка: ' + (err.response?.data?.error || err.message));
+    }
+  };
+
+  // ADMIN-014: продление подписки (аддитивно, ключи и трафик сохраняются)
+  const handleExtendSubscription = async () => {
+    if (!extendUser) return;
+    const months = parseInt(extendMonths, 10) || 1;
+    try {
+      setIsExtending(true);
+      const { data } = await axios.post(
+        `/api/admin/users/${extendUser.id}/subscription/extend`,
+        { months, resetTraffic: extendResetTraffic },
+        { headers: { Authorization: `Bearer ${session?.access_token}` } }
+      );
+      const newDate = data?.newExpiry ? new Date(data.newExpiry).toLocaleDateString('ru-RU') : '';
+      const failedCount = Array.isArray(data?.devices?.failed) ? data.devices.failed.length : 0;
+      if (failedCount > 0) {
+        toast.warning(`Подписка продлена до ${newDate}. Не синхронизировано устройств: ${failedCount}`);
+      } else {
+        toast.success(`Подписка продлена до ${newDate}`);
+      }
+      setExtendUser(null);
+      fetchData();
+    } catch (err: any) {
+      toast.error('Ошибка продления: ' + (err.response?.data?.error || err.message));
+    } finally {
+      setIsExtending(false);
     }
   };
 
@@ -175,6 +244,18 @@ export default function AdminUsers() {
     }
   };
 
+  const toggleUserUniversalAccess = async (userId: string, currentUniversalStatus: boolean) => {
+    try {
+      await axios.put(`/api/admin/users/${userId}`, { universal_access: !currentUniversalStatus }, {
+        headers: { Authorization: `Bearer ${session?.access_token}` }
+      });
+      toast.success(currentUniversalStatus ? 'Универсальная подписка отключена для пользователя' : 'Универсальная подписка включена для пользователя');
+      fetchData();
+    } catch (e) {
+      toast.error('Ошибка обновления универсального доступа');
+    }
+  };
+
   const deleteDevice = async (userId: string, deviceId: string) => {
     if (!window.confirm('Действительно удалить устройство? Пользователь потеряет доступ с него.')) return;
     try {
@@ -207,39 +288,41 @@ export default function AdminUsers() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div></div>
-        <div className="flex flex-col md:flex-row gap-3 w-full md:w-auto">
+      <AdminNav />
+
+      <AdminPageHeader
+        title="Пользователи"
+        description="Подписки, балансы, устройства и продление"
+      >
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
           <select
             value={sortRule}
             onChange={(e) => setSortRule(e.target.value)}
-            className="bg-secondary/30 border border-white/5 rounded-xl py-2 px-3 text-sm focus:border-blue-500/50 outline-none transition-all"
+            className="h-10 bg-secondary/30 border border-white/5 rounded-xl px-3 text-sm focus:border-blue-500/50 outline-none transition-all"
           >
             <option value="newest">Сначала новые</option>
             <option value="balance_desc">Баланс (убыв)</option>
             <option value="balance_asc">Баланс (возр)</option>
             <option value="role">По роли</option>
           </select>
-          <div className="relative w-full md:w-80">
+          <div className="relative w-full sm:w-64">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />
             <input
               placeholder="Email, Имя или Telegram ID..."
-              className="w-full bg-secondary/30 border border-white/5 rounded-xl py-2 pl-10 pr-4 text-sm focus:border-blue-500/50 outline-none transition-all"
+              className="w-full h-10 bg-secondary/30 border border-white/5 rounded-xl pl-10 pr-4 text-sm focus:border-blue-500/50 outline-none transition-all"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
           <button
             onClick={() => setIsCreateOpen(true)}
-            className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 rounded-xl transition-colors shrink-0 whitespace-nowrap text-sm font-bold border border-blue-500/20"
+            className="flex items-center justify-center gap-2 h-10 px-4 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 rounded-xl transition-colors shrink-0 whitespace-nowrap text-sm font-bold border border-blue-500/20"
           >
             <UserPlus size={16} /> {/* don't forget to import UserPlus */}
             Создать юзера
           </button>
         </div>
-      </div>
-
-      <AdminNav />
+      </AdminPageHeader>
 
       <div className="bg-secondary/30 rounded-2xl border border-white/5 overflow-hidden backdrop-blur-sm">
         {/* Desktop Table */}
@@ -310,9 +393,17 @@ export default function AdminUsers() {
                             <button
                               onClick={() => {
                                 const subUrl = `${window.location.origin}/api/sub/${sub.id}`;
-                                setQrInfo({ value: subUrl, sub: subUrl });
+                                let firstKey = '';
+                                if (sub.v2ray_config) {
+                                  try {
+                                    const devs = typeof sub.v2ray_config === 'string' ? JSON.parse(sub.v2ray_config) : sub.v2ray_config;
+                                    const dev = Array.isArray(devs) ? devs[0] : null;
+                                    firstKey = (dev?.config || '').trim().split('\n')[0];
+                                  } catch (e) {}
+                                }
+                                setQrInfo({ value: firstKey || subUrl, sub: subUrl, key: firstKey });
                                 setQrType('subscription');
-                                setQrMode('sub');
+                                setQrMode(firstKey ? 'key' : 'sub');
                                 setQrTitle(`Подписка: ${user.email}`);
                                 setIsQrOpen(true);
                               }}
@@ -353,18 +444,34 @@ export default function AdminUsers() {
                           <button onClick={() => updateUserRole(user.id, 'user')} className="text-[10px] text-yellow-500 hover:text-yellow-400 transition-colors">Снять админа</button>
                         ) : null}
 
-                        <div className="mt-2 pt-2 border-t border-white/5 w-full space-y-1">
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                            user.is_pro ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-white/5 text-muted-foreground'
-                          }`}>
-                            {user.is_pro ? '👑 Pro Аккаунт' : 'Обычный'}
-                          </span>
-                          <button 
-                            onClick={() => toggleUserProStatus(user.id, !!user.is_pro)} 
-                            className="block text-[10px] text-purple-400 hover:text-purple-300 transition-colors font-semibold"
-                          >
-                            {user.is_pro ? 'Снять Pro' : 'Сделать Pro'}
-                          </button>
+                        <div className="mt-2 pt-2 border-t border-white/5 w-full space-y-1.5">
+                          <div>
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              user.is_pro ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-white/5 text-muted-foreground'
+                            }`}>
+                              {user.is_pro ? '👑 Pro Аккаунт' : 'Обычный'}
+                            </span>
+                            <button 
+                              onClick={() => toggleUserProStatus(user.id, !!user.is_pro)} 
+                              className="block text-[10px] text-purple-400 hover:text-purple-300 transition-colors font-semibold mt-0.5"
+                            >
+                              {user.is_pro ? 'Снять Pro' : 'Сделать Pro'}
+                            </button>
+                          </div>
+
+                          <div className="pt-1.5 border-t border-white/5">
+                            <span className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                              user.universal_access ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/5 text-muted-foreground'
+                            }`}>
+                              {user.universal_access ? '🌐 Универсал: Вкл' : '🌐 Универсал: Авто'}
+                            </span>
+                            <button 
+                              onClick={() => toggleUserUniversalAccess(user.id, !!user.universal_access)} 
+                              className="block text-[10px] text-emerald-400 hover:text-emerald-300 transition-colors font-semibold mt-0.5"
+                            >
+                              {user.universal_access ? 'Выкл доступ' : 'Выдать доступ'}
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </td>
@@ -415,11 +522,36 @@ export default function AdminUsers() {
                                   </div>
 
                                   <div className="flex items-center gap-0.5 shrink-0 ml-1">
+                                    {String(device.serverType || '').toUpperCase() === 'AWG' && (
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            const res = await fetch(`/api/admin/users/${user.id}/awg/devices/${device.id}/config`, {
+                                              headers: { Authorization: `Bearer ${session?.access_token}` }
+                                            });
+                                            if (!res.ok) throw new Error('Не удалось получить файл');
+                                            const text = await res.text();
+                                            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                                            const url = URL.createObjectURL(blob);
+                                            const a = document.createElement('a');
+                                            a.href = url; a.download = `${device.email || 'izinet'}.conf`;
+                                            document.body.appendChild(a); a.click(); a.remove();
+                                            URL.revokeObjectURL(url);
+                                            toast.success('Файл AmneziaWG скачан');
+                                          } catch (e: any) { toast.error(e.message); }
+                                        }}
+                                        className="text-muted-foreground hover:text-emerald-400 p-1 rounded-md hover:bg-white/10 transition-colors"
+                                        title="Скачать AmneziaWG"
+                                      >
+                                        <Download size={12} />
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => {
                                         const deviceSubUrl = `${window.location.origin}/api/sub/${sub.id}?deviceId=${device.id}`;
-                                        setQrInfo({ key: device.config, sub: deviceSubUrl });
-                                        setQrType('device'); setQrMode('sub'); setQrTitle(`Ключ: ${device.label || 'Устройство'}`);
+                                        const cleanKey = (device.config || '').trim().split('\n')[0];
+                                        setQrInfo({ key: cleanKey, sub: deviceSubUrl, value: cleanKey || deviceSubUrl });
+                                        setQrType('device'); setQrMode('key'); setQrTitle(`Ключ: ${device.label || 'Устройство'}`);
                                         setIsQrOpen(true);
                                       }}
                                       className="text-muted-foreground hover:text-primary p-1 rounded-md hover:bg-white/10 transition-colors" title="QR Ключ"
@@ -476,6 +608,42 @@ export default function AdminUsers() {
                     </td>
                     <td className="px-6 py-4 border-l border-white/5 align-top">
                       <div className="flex flex-col items-end justify-start gap-2 h-full">
+                                                {sub ? (
+                          <>
+                            <div className="w-full flex items-center justify-center gap-1.5 mb-1 flex-wrap">
+                              {sub.plan_type === 'trial' ? (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  ⏳ ТРИАЛ
+                                </span>
+                              ) : sub.plan_type === 'router' ? (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                                  📶 РОУТЕР
+                                </span>
+                              ) : (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                  ★ БАЗОВЫЙ
+                                </span>
+                              )}
+                              <button
+                                onClick={() => handleUpdateDeviceLimit(user.id, sub.device_limit || 2)}
+                                className="text-[9px] text-zinc-400 hover:text-white bg-white/5 hover:bg-white/10 rounded px-1.5 py-0.5 font-mono transition-colors"
+                                title="Нажмите, чтобы изменить лимит устройств"
+                              >
+                                📱 Лимит: {sub.device_limit || 2}
+                              </button>
+                            </div>
+                            <div className="w-full text-center text-[9px] font-mono text-muted-foreground" title="Текущий срок подписки">
+                              {isExpired ? 'истекла ' : 'до '}{expiryDate ? expiryDate.toLocaleDateString('ru-RU') : '—'}
+                            </div>
+                          </>
+                        ) : null}
+                        <button
+                          onClick={() => { if (sub) { setExtendUser(user); setExtendMonths('1'); } else { setSubCreateUser(user); } }}
+                          className="w-full flex items-center justify-center gap-1.5 px-2 py-1.5 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 hover:text-blue-300 rounded-lg transition-all text-[10px] font-bold border border-blue-500/20"
+                          title={sub ? 'Продлить подписку' : 'Выдать подписку на срок'}
+                        >
+                          <CalendarPlus size={12} /> {sub ? 'Продлить' : 'Выдать'}
+                        </button>
                         <button 
                            onClick={() => {
                              setSelectedUser(user);
@@ -486,6 +654,7 @@ export default function AdminUsers() {
                          >
                            <History size={12} /> История
                          </button>
+
                       </div>
                     </td>
                   </tr>
@@ -529,9 +698,17 @@ export default function AdminUsers() {
                         <button
                           onClick={() => {
                             const subUrl = `${window.location.origin}/api/sub/${sub.id}`;
-                            setQrInfo({ value: subUrl, sub: subUrl });
+                            let firstKey = '';
+                            if (sub.v2ray_config) {
+                              try {
+                                const devs = typeof sub.v2ray_config === 'string' ? JSON.parse(sub.v2ray_config) : sub.v2ray_config;
+                                const dev = Array.isArray(devs) ? devs[0] : null;
+                                firstKey = (dev?.config || '').trim().split('\n')[0];
+                              } catch (e) {}
+                            }
+                            setQrInfo({ value: firstKey || subUrl, sub: subUrl, key: firstKey });
                             setQrType('subscription');
-                            setQrMode('sub');
+                            setQrMode(firstKey ? 'key' : 'sub');
                             setQrTitle(`Подписка: ${user.email}`);
                             setIsQrOpen(true);
                           }}
@@ -569,33 +746,58 @@ export default function AdminUsers() {
                       <button onClick={() => updateUserRole(user.id, 'user')} className="text-[10px] text-yellow-500 hover:text-yellow-400">Снять админа</button>
                     ) : null}
 
-                    <div className="mt-1.5 pt-1.5 border-t border-white/5 flex flex-col items-end gap-1">
-                      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
-                        user.is_pro ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-white/5 text-muted-foreground'
-                      }`}>
-                        {user.is_pro ? '👑 Pro' : 'Обычный'}
-                      </span>
-                      <button 
-                        onClick={() => toggleUserProStatus(user.id, !!user.is_pro)} 
-                        className="text-[9px] text-purple-400 hover:text-purple-300 transition-colors font-semibold"
-                      >
-                        {user.is_pro ? 'Снять Pro' : 'Сделать Pro'}
-                      </button>
+                    <div className="mt-1.5 pt-1.5 border-t border-white/5 flex flex-col items-end gap-1.5">
+                      <div className="flex flex-col items-end gap-0.5">
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
+                          user.is_pro ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30' : 'bg-white/5 text-muted-foreground'
+                        }`}>
+                          {user.is_pro ? '👑 Pro' : 'Обычный'}
+                        </span>
+                        <button 
+                          onClick={() => toggleUserProStatus(user.id, !!user.is_pro)} 
+                          className="text-[9px] text-purple-400 hover:text-purple-300 transition-colors font-semibold"
+                        >
+                          {user.is_pro ? 'Снять Pro' : 'Сделать Pro'}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col items-end gap-0.5 pt-1 border-t border-white/5 w-full">
+                        <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-bold uppercase tracking-wider ${
+                          user.universal_access ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-white/5 text-muted-foreground'
+                        }`}>
+                          {user.universal_access ? '🌐 Универсал: Вкл' : '🌐 Универсал: Авто'}
+                        </span>
+                        <button 
+                          onClick={() => toggleUserUniversalAccess(user.id, !!user.universal_access)} 
+                          className="text-[9px] text-emerald-400 hover:text-emerald-300 transition-colors font-semibold"
+                        >
+                          {user.universal_access ? 'Выкл доступ' : 'Выдать доступ'}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="flex flex-col gap-3">
                   <div className="flex justify-end">
-                    <button 
-                      onClick={() => {
-                        setSelectedUser(user);
-                        setIsHistoryOpen(true);
-                      }}
-                      className="flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white/5 text-white hover:bg-white/10 rounded-lg transition-all text-xs w-full"
-                    >
-                      <History size={12} /> История Тразакций
-                    </button>
+                                        <div className="flex gap-2">
+                      <button
+                        onClick={() => { if (sub) { setExtendUser(user); setExtendMonths('1'); } else { setSubCreateUser(user); } }}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-500/10 text-blue-400 border border-blue-500/20 hover:bg-blue-500/20 rounded-lg transition-all text-xs font-bold"
+                      >
+                        <CalendarPlus size={12} /> {sub ? 'Продлить' : 'Выдать'}
+                      </button>
+                      <button 
+                        onClick={() => {
+                          setSelectedUser(user);
+                          setIsHistoryOpen(true);
+                        }}
+                        className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 bg-white/5 text-white hover:bg-white/10 rounded-lg transition-all text-xs"
+                      >
+                        <History size={12} /> История
+                      </button>
+                    </div>
+
                   </div>
                   
                   {sub ? (
@@ -655,11 +857,36 @@ export default function AdminUsers() {
                                   </div>
 
                                   <div className="flex items-center gap-0.5 shrink-0 ml-1">
+                                    {String(device.serverType || '').toUpperCase() === 'AWG' && (
+                                      <button
+                                        onClick={async () => {
+                                          try {
+                                            const res = await fetch(`/api/admin/users/${user.id}/awg/devices/${device.id}/config`, {
+                                              headers: { Authorization: `Bearer ${session?.access_token}` }
+                                            });
+                                            if (!res.ok) throw new Error('Не удалось получить файл');
+                                            const text = await res.text();
+                                            const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                                            const url = URL.createObjectURL(blob);
+                                            const a = document.createElement('a');
+                                            a.href = url; a.download = `${device.email || 'izinet'}.conf`;
+                                            document.body.appendChild(a); a.click(); a.remove();
+                                            URL.revokeObjectURL(url);
+                                            toast.success('Файл AmneziaWG скачан');
+                                          } catch (e: any) { toast.error(e.message); }
+                                        }}
+                                        className="text-muted-foreground hover:text-emerald-400 p-1 rounded-md hover:bg-white/10 transition-colors"
+                                        title="Скачать AmneziaWG"
+                                      >
+                                        <Download size={12} />
+                                      </button>
+                                    )}
                                     <button
                                       onClick={() => {
                                         const deviceSubUrl = `${window.location.origin}/api/sub/${sub.id}?deviceId=${device.id}`;
-                                        setQrInfo({ key: device.config, sub: deviceSubUrl });
-                                        setQrType('device'); setQrMode('sub'); setQrTitle(`Ключ: ${device.label || 'Устройство'}`);
+                                        const cleanKey = (device.config || '').trim().split('\n')[0];
+                                        setQrInfo({ key: cleanKey, sub: deviceSubUrl, value: cleanKey || deviceSubUrl });
+                                        setQrType('device'); setQrMode('key'); setQrTitle(`Ключ: ${device.label || 'Устройство'}`);
                                         setIsQrOpen(true);
                                       }}
                                       className="text-muted-foreground hover:text-primary p-1.5 rounded-md hover:bg-white/10 transition-colors" title="QR Ключ"
@@ -712,6 +939,77 @@ export default function AdminUsers() {
           )}
         </div>
 
+        {/* ADMIN-014: диалог продления подписки прямо в карточке пользователя */}
+        <Dialog open={!!extendUser} onOpenChange={(open) => !open && setExtendUser(null)}>
+          <DialogContent className="bg-[#0b0d11] border-white/10 text-white max-w-md">
+            <DialogHeader>
+              <DialogTitle>Продлить подписку</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <p className="text-sm text-muted-foreground">
+                Пользователь: <span className="text-white font-medium">{extendUser?.email}</span>
+              </p>
+              <div className="p-3 rounded-xl bg-white/5 border border-white/5 space-y-1">
+                <div className="flex justify-between text-xs">
+                  <span className="text-muted-foreground">Текущий срок</span>
+                  <span className="font-mono text-white">
+                    {extendUser?.active_subscription?.expires_at
+                      ? new Date(extendUser.active_subscription.expires_at).toLocaleDateString('ru-RU')
+                      : '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-muted-foreground">Новый срок</span>
+                  <span className="font-mono text-emerald-400">{extendPreviewDate.toLocaleDateString('ru-RU')}</span>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <label className="text-xs uppercase tracking-wider font-bold text-muted-foreground">Срок</label>
+                <div className="grid grid-cols-4 gap-2">
+                  {['1', '3', '6', '12'].map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => setExtendMonths(m)}
+                      className={cn(
+                        'px-3 py-2 rounded-lg text-sm font-bold border transition-all',
+                        extendMonths === m
+                          ? 'bg-blue-500 text-white border-blue-500'
+                          : 'bg-white/5 text-muted-foreground border-white/5 hover:bg-white/10 hover:text-white'
+                      )}
+                    >
+                      {m} мес
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={extendResetTraffic}
+                  onChange={(e) => setExtendResetTraffic(e.target.checked)}
+                  className="accent-blue-500"
+                />
+                Сбросить израсходованный трафик
+              </label>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Ключи и устройства сохраняются — обновляется срок подписки и срок клиента в панели X-UI. Если клиента в панели уже нет, он будет пересоздан с тем же ключом.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" className="text-muted-foreground" onClick={() => setExtendUser(null)}>
+                Отмена
+              </Button>
+              <Button
+                disabled={isExtending}
+                onClick={handleExtendSubscription}
+                className="bg-blue-500 hover:bg-blue-600 text-white"
+              >
+                {isExtending ? 'Продлеваем…' : 'Подтвердить'}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
         <UserHistoryModal 
           user={selectedUser}
           isOpen={isHistoryOpen}
@@ -746,27 +1044,112 @@ export default function AdminUsers() {
                  </select>
                </div>
 
-               <div className="grid grid-cols-2 gap-4">
-                 <div className="space-y-2">
-                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Срок (мес)</label>
+               {/* Режим: Обычная подписка или Пробный доступ */}
+               <div className="space-y-1.5">
+                 <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Тип подписки</label>
+                 <div className="grid grid-cols-2 gap-2 p-1 bg-white/5 rounded-xl border border-white/5">
+                   <button
+                     type="button"
+                     onClick={() => setSubCreateData(prev => ({ ...prev, planType: 'basic', durationUnit: 'months', periodValue: '1' }))}
+                     className={cn("py-2 text-xs font-bold rounded-lg transition-all", subCreateData.planType === 'basic' ? "bg-blue-600 text-white shadow" : "text-muted-foreground hover:text-white")}
+                   >
+                     Стандартная
+                   </button>
+                   <button
+                     type="button"
+                     onClick={() => setSubCreateData(prev => ({ ...prev, planType: 'trial', durationUnit: 'days', periodValue: '3' }))}
+                     className={cn("py-2 text-xs font-bold rounded-lg transition-all", subCreateData.planType === 'trial' ? "bg-amber-600 text-white shadow" : "text-muted-foreground hover:text-white")}
+                   >
+                     🎁 Пробный доступ
+                   </button>
+                 </div>
+               </div>
+
+               {/* Срок и пресеты */}
+               <div className="space-y-1.5">
+                 <div className="flex justify-between items-center">
+                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                     Срок ({subCreateData.durationUnit === 'days' ? 'дней' : 'мес'})
+                   </label>
+                   <div className="flex gap-1 text-[10px]">
+                     <button
+                       type="button"
+                       onClick={() => setSubCreateData(prev => ({ ...prev, durationUnit: 'days', periodValue: '3' }))}
+                       className={cn("px-2 py-0.5 rounded", subCreateData.durationUnit === 'days' ? "bg-white/20 text-white font-bold" : "text-muted-foreground hover:text-white")}
+                     >
+                       Дни
+                     </button>
+                     <button
+                       type="button"
+                       onClick={() => setSubCreateData(prev => ({ ...prev, durationUnit: 'months', periodValue: '1' }))}
+                       className={cn("px-2 py-0.5 rounded", subCreateData.durationUnit === 'months' ? "bg-white/20 text-white font-bold" : "text-muted-foreground hover:text-white")}
+                     >
+                       Месяцы
+                     </button>
+                   </div>
+                 </div>
+
+                 {subCreateData.durationUnit === 'days' ? (
+                   <div className="grid grid-cols-4 gap-1.5">
+                     {['1', '3', '7', '14'].map(d => (
+                       <button
+                         key={d}
+                         type="button"
+                         onClick={() => setSubCreateData(prev => ({ ...prev, periodValue: d }))}
+                         className={cn("py-1 text-xs rounded-lg border font-mono transition-all", subCreateData.periodValue === d ? "bg-amber-500/20 text-amber-300 border-amber-500/40" : "bg-white/5 border-white/5 text-muted-foreground hover:text-white")}
+                       >
+                         {d} дн
+                       </button>
+                     ))}
+                   </div>
+                 ) : (
+                   <div className="grid grid-cols-4 gap-1.5">
+                     {['1', '3', '6', '12'].map(m => (
+                       <button
+                         key={m}
+                         type="button"
+                         onClick={() => setSubCreateData(prev => ({ ...prev, periodValue: m }))}
+                         className={cn("py-1 text-xs rounded-lg border font-mono transition-all", subCreateData.periodValue === m ? "bg-blue-500/20 text-blue-300 border-blue-500/40" : "bg-white/5 border-white/5 text-muted-foreground hover:text-white")}
+                       >
+                         {m} мес
+                       </button>
+                     ))}
+                   </div>
+                 )}
+
+                 <input
+                   type="number"
+                   value={subCreateData.periodValue}
+                   onChange={(e) => setSubCreateData(prev => ({ ...prev, periodValue: e.target.value }))}
+                   className="w-full bg-black/40 border border-white/5 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500/50 mt-1"
+                   min="1"
+                   placeholder="Количество"
+                 />
+               </div>
+
+               <div className="grid grid-cols-2 gap-3">
+                 <div className="space-y-1.5">
+                   <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Лимит устройств</label>
                    <input
                      type="number"
-                     value={subCreateData.periodMonths}
-                     onChange={(e) => setSubCreateData(prev => ({ ...prev, periodMonths: e.target.value }))}
-                     className="w-full bg-black/40 border border-white/5 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500/50"
+                     value={subCreateData.deviceLimit}
+                     onChange={(e) => setSubCreateData(prev => ({ ...prev, deviceLimit: e.target.value }))}
+                     className="w-full bg-black/40 border border-white/5 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500/50"
                      min="1"
+                     max="20"
+                     placeholder="2"
                    />
                  </div>
-                 <div className="space-y-2">
+                 <div className="space-y-1.5">
                    <label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Трафик (ГБ)</label>
                    <input
                      type="number"
                      value={subCreateData.trafficLimitGb}
                      onChange={(e) => setSubCreateData(prev => ({ ...prev, trafficLimitGb: e.target.value }))}
-                     className="w-full bg-black/40 border border-white/5 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-blue-500/50"
+                     className="w-full bg-black/40 border border-white/5 rounded-xl p-2.5 text-sm text-white focus:outline-none focus:border-blue-500/50"
                      min="0"
-                     step="0.1"
-                     placeholder="0 = безлимит"
+                     step="1"
+                     placeholder="0 = 100 ГБ"
                    />
                  </div>
                </div>
@@ -775,7 +1158,7 @@ export default function AdminUsers() {
                   Отмена
                 </Button>
                 <Button className="bg-blue-600 hover:bg-blue-700 text-white" onClick={handleCreateSub}>
-                  Создать (1 устройство)
+                  {subCreateData.planType === 'trial' ? 'Выдать триал' : 'Создать подписку'}
                 </Button>
               </div>
             </div>
@@ -846,7 +1229,7 @@ export default function AdminUsers() {
              
              <div className="bg-white p-6 rounded-3xl shadow-2xl shadow-blue-500/10">
                <QRCodeSVG 
-                 value={qrMode === 'sub' ? (qrInfo?.sub || qrInfo?.value || '') : (qrInfo?.key || qrInfo?.value || '')} 
+                 value={qrMode === 'key' ? (qrInfo?.key || qrInfo?.value || '') : (qrInfo?.sub || qrInfo?.value || '')} 
                  size={240}
                  level="M"
                  includeMargin={false}

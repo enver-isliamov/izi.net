@@ -1,10 +1,25 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Save, RefreshCw, Key, ShieldCheck, Wallet, AlertCircle, Eye, EyeOff, Cloud, Globe, Activity, CheckCircle2, Lock, Unlock, Copy } from 'lucide-react';
+import { 
+  Save, 
+  RefreshCw, 
+  ShieldCheck, 
+  Wallet, 
+  AlertCircle, 
+  Globe, 
+  Lock, 
+  Unlock, 
+  Key, 
+  Eye, 
+  EyeOff, 
+  Tag, 
+  SlidersHorizontal,
+  Layers
+} from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import axios from 'axios';
 import { AdminNav } from '@/components/admin/AdminNav';
-import { Hysteria2Section } from '@/components/admin/Hysteria2Section';
+import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { toast } from 'sonner';
 
 interface Setting {
@@ -16,6 +31,7 @@ export default function AdminSettings() {
   const { session } = useAuth();
   const [settings, setSettings] = useState<Record<string, string>>({
     MONTHLY_PRICE: '100',
+    ROUTER_MONTHLY_PRICE: '200',
     PUBLIC_URL: '',
     ENOT_MERCHANT_ID: '',
     ENOT_SECRET_KEY: '',
@@ -26,11 +42,11 @@ export default function AdminSettings() {
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [isRegenerating, setIsRegenerating] = useState(false);
   const [tableMissing, setTableMissing] = useState(false);
+  const [showKeys, setShowKeys] = useState<{ [key: string]: boolean }>({});
   const [editLocks, setEditLocks] = useState<Record<string, boolean>>({
     MONTHLY_PRICE: true,
+    ROUTER_MONTHLY_PRICE: true,
     PUBLIC_URL: true,
     ENOT_MERCHANT_ID: true,
     ENOT_SECRET_KEY: true,
@@ -40,6 +56,10 @@ export default function AdminSettings() {
 
   const toggleLock = (key: string) => {
     setEditLocks(prev => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const toggleKey = (key: string) => {
+    setShowKeys(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
   useEffect(() => {
@@ -74,19 +94,13 @@ export default function AdminSettings() {
     }
   };
 
-  const [showKeys, setShowKeys] = useState<{ [key: string]: boolean }>({});
-
-  const toggleKey = (key: string) => {
-    setShowKeys(prev => ({ ...prev, [key]: !prev[key] }));
-  };
-
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
       setSaving(true);
-      // Clean values
       const cleanSettings = {
         MONTHLY_PRICE: settings.MONTHLY_PRICE?.trim() || '100',
+        ROUTER_MONTHLY_PRICE: settings.ROUTER_MONTHLY_PRICE?.trim() || '200',
         PUBLIC_URL: settings.PUBLIC_URL?.trim() || '',
         ENOT_MERCHANT_ID: settings.ENOT_MERCHANT_ID?.trim() || '',
         ENOT_SECRET_KEY: settings.ENOT_SECRET_KEY?.trim() || '',
@@ -103,7 +117,7 @@ export default function AdminSettings() {
       });
       
       toast.success('Настройки успешно сохранены');
-      fetchSettings(); // Refresh to be sure
+      fetchSettings();
     } catch (e: any) {
       console.error(e);
       toast.error(e.response?.data?.error || 'Ошибка при сохранении');
@@ -112,151 +126,27 @@ export default function AdminSettings() {
     }
   };
 
-  const [isRepairing, setIsRepairing] = useState(false);
-  const [isDiagnosing, setIsDiagnosing] = useState(false);
-  const [systemLogs, setSystemLogs] = useState<string[]>([
-    '[Система] Добро пожаловать в веб-консоль управления сервером изинет.',
-    '[Система] Выберите желаемое действие выше для получения детального отчета.',
-    '[Подсказка] Кнопка ремонта полностью настроит сожительство Reality на порту 443 и Nginx на порту 3443.'
-  ]);
-
-  const handleCopyDeployScript = () => {
-    const script = `cd /opt/izinet && \\
-git pull && \\
-docker compose up -d --build && \\
-docker image prune -f`;
-    navigator.clipboard.writeText(script);
-    toast.success('Команда обновления скопирована!');
-  };
-
-  const handleRepairVless = async () => {
-    try {
-      setIsRepairing(true);
-      setSystemLogs([
-        '[Старт] Запуск автоматического ремонта VLESS/Reality и сожительства с Nginx...',
-        '[Система] Пожалуйста подождите, операция может занять до 20 секунд...'
-      ]);
-      toast.loading('Запуск авторемонта Reality + Nginx...', { id: 'sys-repair' });
-      
-      const { data } = await axios.post('/api/admin/system/repair-vless', {}, {
-        headers: { Authorization: `Bearer ${session?.access_token}` }
-      });
-      
-      const outLines = (data.stdout || '').split('\n');
-      const errLines = (data.stderr || '').split('\n');
-      const lines = [...outLines, ...errLines].filter((l: string) => l.trim().length > 0);
-      
-      setSystemLogs(lines.length ? lines : ['[Успех] Скрипт не вернул логов, но завершился успешно.']);
-      
-      if (data.success) {
-        toast.success(data.message || 'Авторемонт успешно выполнен!', { id: 'sys-repair' });
-      } else {
-        toast.error('Ремонт выполнен с предупреждениями', { id: 'sys-repair' });
-      }
-    } catch (e: any) {
-      const errMsg = e.response?.data?.error || e.message;
-      setSystemLogs(prev => [...prev, `[Ошибка] ${errMsg}`]);
-      toast.error('Ошибка ремонта: ' + errMsg, { id: 'sys-repair' });
-    } finally {
-      setIsRepairing(false);
-    }
-  };
-
-  const handleDiagnoseVps = async () => {
-    try {
-      setIsDiagnosing(true);
-      setSystemLogs([
-        '[Старт] Сбор диагностических данных VPS (активные порты, докер-контейнеры, сертификаты, настройки SQ-Lite)...',
-        '[Система] Пожалуйста подождите...'
-      ]);
-      toast.loading('Запуск диагностики сервера...', { id: 'sys-diag' });
-      
-      const { data } = await axios.post('/api/admin/system/diagnose-vps', {}, {
-        headers: { Authorization: `Bearer ${session?.access_token}` }
-      });
-      
-      const outLines = (data.stdout || '').split('\n');
-      const errLines = (data.stderr || '').split('\n');
-      const lines = [...outLines, ...errLines].filter((l: string) => l.trim().length > 0);
-      
-      setSystemLogs(lines.length ? lines : ['[Успех] Скрипт диагностики завершен.']);
-      
-      if (data.success) {
-        toast.success(data.message || 'Диагностика успешно выполнена!', { id: 'sys-diag' });
-      } else {
-        toast.error('Диагностика выполнена с предупреждениями', { id: 'sys-diag' });
-      }
-    } catch (e: any) {
-      const errMsg = e.response?.data?.error || e.message;
-      setSystemLogs(prev => [...prev, `[Ошибка] ${errMsg}`]);
-      toast.error('Ошибка диагностики: ' + errMsg, { id: 'sys-diag' });
-    } finally {
-      setIsDiagnosing(false);
-    }
-  };
-
-  const handleFullSync = async () => {
-    try {
-      setIsSyncing(true);
-      toast.loading('Запуск глобальной синхронизации...', { id: 'sync-all' });
-      await axios.post('/api/admin/system/sync-all', {}, {
-        headers: { Authorization: `Bearer ${session?.access_token}` }
-      });
-      toast.success('Синхронизация запущена в фоновом режиме', { id: 'sync-all' });
-    } catch (e: any) {
-      toast.error('Ошибка: ' + (e.response?.data?.error || e.message), { id: 'sync-all' });
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleRegenerateLinks = async () => {
-    try {
-      setIsRegenerating(true);
-      setSystemLogs([
-        '[Старт] Обновление всех VPN-ссылок (Reality: chrome fp, актуальный publicKey)...',
-        '[Система] Подождите, операция может занять до 30 секунд...'
-      ]);
-      toast.loading('Обновление VPN-ссылок...', { id: 'regen-links' });
-
-      const { data } = await axios.post('/api/admin/system/regenerate-all-links', {}, {
-        headers: { Authorization: `Bearer ${session?.access_token}` }
-      });
-
-      const msg = `Обновлено: ${data.updated} из ${data.total} подписок` + (data.errors ? `, ошибок: ${data.errors}` : '');
-      setSystemLogs(prev => [...prev, `[Успех] ${msg}`]);
-      toast.success(msg, { id: 'regen-links' });
-    } catch (e: any) {
-      const errMsg = e.response?.data?.error || e.message;
-      setSystemLogs(prev => [...prev, `[Ошибка] ${errMsg}`]);
-      toast.error('Ошибка: ' + errMsg, { id: 'regen-links' });
-    } finally {
-      setIsRegenerating(false);
-    }
-  };
-
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] gap-4">
-        <RefreshCw className="w-8 h-8 text-blue-500 animate-spin" />
-        <p className="text-muted-foreground font-mono text-xs uppercase tracking-widest">Loading Settings...</p>
+      <div className="space-y-6">
+        <AdminNav />
+        <div className="flex flex-col items-center justify-center min-h-[350px] gap-4">
+          <RefreshCw className="w-8 h-8 text-blue-500 animate-spin" />
+          <p className="text-muted-foreground font-mono text-xs uppercase tracking-widest">Загрузка настроек...</p>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="space-y-6 max-w-4xl">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div></div>
-        <button
-          onClick={fetchSettings}
-          className="flex items-center justify-center gap-2 px-4 py-2 bg-white/5 hover:bg-white/10 rounded-xl transition-colors font-medium text-xs text-muted-foreground"
-        >
-          <RefreshCw size={14} /> Обновить
-        </button>
-      </div>
-
+    <div className="space-y-6">
       <AdminNav />
+
+      <AdminPageHeader
+        title="Настройки платформы"
+        description="Тарифы подписок, платёжный шлюз Enot.io, промокоды и ссылки"
+        onRefresh={fetchSettings}
+      />
 
       {tableMissing && (
         <motion.div 
@@ -268,32 +158,31 @@ docker image prune -f`;
           <div className="space-y-2">
             <h3 className="text-sm font-bold text-red-400">Ошибка базы данных: Таблица не найдена</h3>
             <p className="text-xs text-red-200/70 leading-relaxed">
-              Таблица <code className="bg-red-500/20 px-1 rounded text-red-300">public.settings</code> отсутствует в вашем Supabase проекте. 
-              Без неё настройки платежей не будут сохраняться. Пожалуйста, выполните SQL скрипт из файла 
-              <code className="bg-white/5 px-1 rounded text-white italic ml-1">MULTI_SERVER_SETUP.md</code> в панели SQL Editor вашего Supabase.
+              Таблица <code className="bg-red-500/20 px-1 rounded text-red-300">public.settings</code> отсутствует в Supabase. 
+              Выполните миграцию <code className="bg-white/5 px-1 rounded text-white italic ml-1">000_full_schema.sql</code> в SQL Editor.
             </p>
           </div>
         </motion.div>
       )}
 
-      <form onSubmit={handleSave} className="space-y-8">
+      <form onSubmit={handleSave} className="space-y-6">
         {/* Core Platform config Section */}
         <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
+          className="p-5 sm:p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
         >
-          <div className="flex items-center gap-3 pb-4 border-b border-white/5">
+          <div className="flex items-center gap-3 pb-3 border-b border-white/5">
             <div className="p-2 bg-emerald-500/10 rounded-lg text-emerald-400">
               <Globe size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-white">Домен платформы</h2>
-              <p className="text-xs text-muted-foreground">Настройки основного домена для генерации ссылок на оплату и подписки</p>
+              <h2 className="text-base sm:text-lg font-semibold text-white">Домен и базовая цена</h2>
+              <p className="text-xs text-muted-foreground">Основной URL приложения и тарифные расчеты</p>
             </div>
           </div>
 
-          <div className="grid gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div className="space-y-2">
               <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">PUBLIC_URL (Домен приложения)</label>
               <div className="relative group">
@@ -312,17 +201,18 @@ docker image prune -f`;
                   type="button"
                   onClick={() => toggleLock('PUBLIC_URL')}
                   className="absolute inset-y-0 right-4 flex items-center text-muted-foreground hover:text-white transition-colors"
+                  title={editLocks.PUBLIC_URL ? 'Разблокировать для редактирования' : 'Заблокировать'}
                 >
                   {editLocks.PUBLIC_URL ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
                 </button>
               </div>
               <p className="text-[10px] text-muted-foreground ml-1">
-                Укажите точный домен (вместе с https://), на котором размещен сайт.
+                Точный домен с https:// для формирования ссылок на оплату и вебхуков.
               </p>
             </div>
             
             <div className="space-y-2">
-              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Базовая стоимость за месяц (₽)</label>
+              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Базовая стоимость за 1 месяц (₽)</label>
               <div className="relative group">
                 <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-emerald-400 transition-colors">
                   <Wallet size={18} />
@@ -339,12 +229,41 @@ docker image prune -f`;
                   type="button"
                   onClick={() => toggleLock('MONTHLY_PRICE')}
                   className="absolute inset-y-0 right-4 flex items-center text-muted-foreground hover:text-white transition-colors"
+                  title={editLocks.MONTHLY_PRICE ? 'Разблокировать для редактирования' : 'Заблокировать'}
                 >
                   {editLocks.MONTHLY_PRICE ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
                 </button>
               </div>
               <p className="text-[10px] text-muted-foreground ml-1">
-                Цена за 1 месяц подписки с одного устройства. При покупке на более длительный срок скидки применяться не будут.
+                Базовая цена 1 месяца подписки за 1 стандартное устройство (смартфон, ПК).
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Тариф для роутеров за 1 месяц (₽)</label>
+              <div className="relative group">
+                <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-emerald-400 transition-colors">
+                  <Wallet size={18} />
+                </div>
+                <input
+                  type="number"
+                  disabled={editLocks.ROUTER_MONTHLY_PRICE}
+                  value={settings.ROUTER_MONTHLY_PRICE || ''}
+                  onChange={(e) => setSettings({ ...settings, ROUTER_MONTHLY_PRICE: e.target.value })}
+                  className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-12 focus:outline-none focus:border-emerald-500/50 focus:bg-white/[0.07] transition-all font-mono text-sm"
+                  placeholder="200"
+                />
+                <button
+                  type="button"
+                  onClick={() => toggleLock('ROUTER_MONTHLY_PRICE')}
+                  className="absolute inset-y-0 right-4 flex items-center text-muted-foreground hover:text-white transition-colors"
+                  title={editLocks.ROUTER_MONTHLY_PRICE ? 'Разблокировать для редактирования' : 'Заблокировать'}
+                >
+                  {editLocks.ROUTER_MONTHLY_PRICE ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
+                </button>
+              </div>
+              <p className="text-[10px] text-muted-foreground ml-1">
+                Цена 1 месяца для роутеров и домашних сетей (AmneziaWG .conf для Keenetic/OpenWrt/TV).
               </p>
             </div>
           </div>
@@ -352,23 +271,23 @@ docker image prune -f`;
 
         {/* Enot.io Section */}
         <motion.div 
-          initial={{ opacity: 0, y: 20 }}
+          initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
+          className="p-5 sm:p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
         >
-          <div className="flex items-center gap-3 pb-4 border-b border-white/5">
+          <div className="flex items-center gap-3 pb-3 border-b border-white/5">
             <div className="p-2 bg-blue-500/10 rounded-lg text-blue-400">
               <Wallet size={20} />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-white">Enot.io Integration</h2>
-              <p className="text-xs text-muted-foreground">Настройки платежного шлюза для пополнения баланса</p>
+              <h2 className="text-base sm:text-lg font-semibold text-white">Платёжный шлюз Enot.io</h2>
+              <p className="text-xs text-muted-foreground">Параметры кассы и секретные ключи для пополнения баланса</p>
             </div>
           </div>
 
-          <div className="grid gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
             <div className="space-y-2">
-              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Shop ID</label>
+              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Shop ID (UUID кассы)</label>
               <div className="relative group">
                 <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-blue-400 transition-colors">
                   <ShieldCheck size={18} />
@@ -379,7 +298,7 @@ docker image prune -f`;
                   value={settings.ENOT_MERCHANT_ID}
                   onChange={(e) => setSettings({ ...settings, ENOT_MERCHANT_ID: e.target.value })}
                   className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-12 focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] transition-all font-mono text-sm"
-                  placeholder="UUID кассы Enot.io"
+                  placeholder="UUID кассы"
                 />
                 <button
                   type="button"
@@ -391,413 +310,152 @@ docker image prune -f`;
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <div className="space-y-2">
-                <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Секретный ключ</label>
-                <div className="relative group">
-                  <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-blue-400 transition-colors">
-                    <Key size={18} />
-                  </div>
-                  <input
-                    type={showKeys.ENOT_SECRET_KEY ? "text" : "password"}
-                    autoComplete="new-password"
-                    disabled={editLocks.ENOT_SECRET_KEY}
-                    name={`enot_sk1_${Date.now()}`}
-                    value={settings.ENOT_SECRET_KEY}
-                    onChange={(e) => setSettings({ ...settings, ENOT_SECRET_KEY: e.target.value })}
-                    className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-[80px] focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] focus:ring-0 transition-all font-mono text-sm [appearance:textfield]"
-                    placeholder="Из кабинета Enot.io"
-                  />
-                  <div className="absolute inset-y-0 right-4 flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleLock('ENOT_SECRET_KEY')}
-                      className="text-muted-foreground hover:text-white transition-colors"
-                    >
-                      {editLocks.ENOT_SECRET_KEY ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleKey('ENOT_SECRET_KEY')}
-                      className="text-muted-foreground hover:text-white transition-colors"
-                    >
-                      {showKeys.ENOT_SECRET_KEY ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
+            <div className="space-y-2">
+              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Секретный ключ #1</label>
+              <div className="relative group">
+                <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-blue-400 transition-colors">
+                  <Key size={18} />
                 </div>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Дополнительный ключ</label>
-                <div className="relative group">
-                   <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-blue-400 transition-colors">
-                    <Key size={18} />
-                  </div>
-                  <input
-                    type={showKeys.ENOT_SECRET_KEY2 ? "text" : "password"}
-                    autoComplete="new-password"
-                    disabled={editLocks.ENOT_SECRET_KEY2}
-                    name={`enot_sk2_${Date.now()}`}
-                    value={settings.ENOT_SECRET_KEY2}
-                    onChange={(e) => setSettings({ ...settings, ENOT_SECRET_KEY2: e.target.value })}
-                    className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-[80px] focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] focus:ring-0 transition-all font-mono text-sm [appearance:textfield]"
-                    placeholder="Из кабинета Enot.io (Дополнительный)"
-                  />
-                  <div className="absolute inset-y-0 right-4 flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleLock('ENOT_SECRET_KEY2')}
-                      className="text-muted-foreground hover:text-white transition-colors"
-                    >
-                      {editLocks.ENOT_SECRET_KEY2 ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => toggleKey('ENOT_SECRET_KEY2')}
-                      className="text-muted-foreground hover:text-white transition-colors"
-                    >
-                      {showKeys.ENOT_SECRET_KEY2 ? <EyeOff size={18} /> : <Eye size={18} />}
-                    </button>
-                  </div>
+                <input
+                  type={showKeys.ENOT_SECRET_KEY ? 'text' : 'password'}
+                  disabled={editLocks.ENOT_SECRET_KEY}
+                  value={settings.ENOT_SECRET_KEY}
+                  onChange={(e) => setSettings({ ...settings, ENOT_SECRET_KEY: e.target.value })}
+                  className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-20 focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] transition-all font-mono text-sm"
+                  placeholder="Secret Key 1"
+                />
+                <div className="absolute inset-y-0 right-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleKey('ENOT_SECRET_KEY')}
+                    className="text-muted-foreground hover:text-white transition-colors"
+                  >
+                    {showKeys.ENOT_SECRET_KEY ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLock('ENOT_SECRET_KEY')}
+                    className="text-muted-foreground hover:text-white transition-colors"
+                  >
+                    {editLocks.ENOT_SECRET_KEY ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
+                  </button>
                 </div>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 p-4 bg-blue-500/5 rounded-xl border border-blue-500/10">
-              <AlertCircle className="text-blue-400 shrink-0 mt-0.5" size={16} />
-              <div className="space-y-1">
-                <p className="text-[11px] text-blue-200">Как настроить ключи</p>
-                <p className="text-[10px] text-blue-200/60 leading-relaxed">
-                  1. В поле Shop ID укажите идентификатор кассы из Enot.io. <br />
-                  2. В первое поле ключа вставьте <b>секретный ключ кассы</b> для заголовка x-api-key. <br />
-                  3. Во второе поле вставьте <b>дополнительный ключ</b> для проверки HMAC-подписи webhook.
-                </p>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Promo Codes Section */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-white/5">
-            <div className="p-2 bg-blue-500/10 rounded-lg text-blue-400">
-              <Key size={20} />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-white">Промокоды на пробный период (24ч)</h2>
-              <p className="text-xs text-muted-foreground">Настройка промокодов для активации бесплатного теста на 24 часа для новых пользователей</p>
-            </div>
-          </div>
-
-          <div className="grid gap-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-white/5 rounded-xl border border-white/5">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-white">Активность функции промокодов</p>
-                <p className="text-xs text-muted-foreground">Включить или полностью отключить поле ввода промокодов у пользователей</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSettings({ ...settings, PROMO_CODES_ENABLED: 'true' })}
-                  className={`px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all ${
-                    settings.PROMO_CODES_ENABLED === 'true'
-                      ? 'bg-blue-500 border-blue-500 text-white'
-                      : 'bg-white/5 border-white/5 text-muted-foreground hover:bg-white/10'
-                  }`}
-                >
-                  Включено
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettings({ ...settings, PROMO_CODES_ENABLED: 'false' })}
-                  className={`px-4 py-2 text-xs font-bold uppercase rounded-lg border transition-all ${
-                    settings.PROMO_CODES_ENABLED === 'false'
-                      ? 'bg-red-500 border-red-500 text-white'
-                      : 'bg-white/5 border-white/5 text-muted-foreground hover:bg-white/10'
-                  }`}
-                >
-                  Отключено
-                </button>
               </div>
             </div>
 
             <div className="space-y-2">
-              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Список промокодов (слов/кодов)</label>
+              <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider ml-1">Секретный ключ #2 (Webhooks)</label>
               <div className="relative group">
-                <textarea
-                  disabled={editLocks.PROMO_CODES_LIST}
-                  value={settings.PROMO_CODES_LIST || ''}
-                  onChange={(e) => setSettings({ ...settings, PROMO_CODES_LIST: e.target.value })}
-                  className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-4 pr-12 focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] transition-all font-mono text-sm min-h-[100px]"
-                  placeholder="PROMO24&#10;FREE24&#10;IZINET24"
+                <div className="absolute inset-y-0 left-4 flex items-center text-muted-foreground group-focus-within:text-blue-400 transition-colors">
+                  <Key size={18} />
+                </div>
+                <input
+                  type={showKeys.ENOT_SECRET_KEY2 ? 'text' : 'password'}
+                  disabled={editLocks.ENOT_SECRET_KEY2}
+                  value={settings.ENOT_SECRET_KEY2}
+                  onChange={(e) => setSettings({ ...settings, ENOT_SECRET_KEY2: e.target.value })}
+                  className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl py-3 pl-12 pr-20 focus:outline-none focus:border-blue-500/50 focus:bg-white/[0.07] transition-all font-mono text-sm"
+                  placeholder="Secret Key 2"
                 />
+                <div className="absolute inset-y-0 right-4 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleKey('ENOT_SECRET_KEY2')}
+                    className="text-muted-foreground hover:text-white transition-colors"
+                  >
+                    {showKeys.ENOT_SECRET_KEY2 ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleLock('ENOT_SECRET_KEY2')}
+                    className="text-muted-foreground hover:text-white transition-colors"
+                  >
+                    {editLocks.ENOT_SECRET_KEY2 ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </motion.div>
+
+        {/* Promo Codes & Monetization Section */}
+        <motion.div 
+          initial={{ opacity: 0, y: 15 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="p-5 sm:p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
+        >
+          <div className="flex items-center gap-3 pb-3 border-b border-white/5">
+            <div className="p-2 bg-purple-500/10 rounded-lg text-purple-400">
+              <Tag size={20} />
+            </div>
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-white">Промокоды и политика ссылок</h2>
+              <p className="text-xs text-muted-foreground">Управление бонусами и доступом к универсальным ссылкам</p>
+            </div>
+          </div>
+
+          <div className="space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-black/30 rounded-xl border border-white/5">
+              <div className="space-y-0.5">
+                <span className="text-sm font-medium text-white">Активация промокодов</span>
+                <p className="text-xs text-muted-foreground">Разрешить пользователям вводить промокоды при пополнении баланса</p>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={settings.PROMO_CODES_ENABLED === 'true'}
+                  onChange={(e) => setSettings({ ...settings, PROMO_CODES_ENABLED: e.target.checked ? 'true' : 'false' })}
+                  className="sr-only peer"
+                />
+                <div className="w-11 h-6 bg-white/10 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-purple-600"></div>
+              </label>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between ml-1">
+                <label className="text-xs font-mono text-muted-foreground uppercase tracking-wider">Список промокодов (Формат: КОД:СКИДКА_ИЛИ_РУБЛИ)</label>
                 <button
                   type="button"
                   onClick={() => toggleLock('PROMO_CODES_LIST')}
-                  className="absolute top-3 right-4 flex items-center text-muted-foreground hover:text-white transition-colors"
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-white"
                 >
-                  {editLocks.PROMO_CODES_LIST ? <Lock size={16} className="text-red-400/70" /> : <Unlock size={16} className="text-green-400" />}
+                  {editLocks.PROMO_CODES_LIST ? <Lock size={12} className="text-red-400" /> : <Unlock size={12} className="text-green-400" />}
+                  <span className="text-[10px]">{editLocks.PROMO_CODES_LIST ? 'Заблокировано' : 'Редактируется'}</span>
                 </button>
               </div>
-              <p className="text-[10px] text-muted-foreground ml-1">
-                Введите промокоды, каждый с новой строки или через запятую. Регистр букв игнорируется (все будет приведено к верхнему регистру).
-              </p>
+              <textarea
+                disabled={editLocks.PROMO_CODES_LIST}
+                value={settings.PROMO_CODES_LIST}
+                onChange={(e) => setSettings({ ...settings, PROMO_CODES_LIST: e.target.value })}
+                rows={3}
+                className="w-full disabled:opacity-50 disabled:cursor-not-allowed bg-white/5 border border-white/10 rounded-xl p-3 font-mono text-xs focus:outline-none focus:border-purple-500/50 transition-all placeholder:text-muted-foreground/30"
+                placeholder="START2026:50 (50 рублей бонус)&#10;IZI100:100 (100 рублей бонус)"
+              />
             </div>
 
-            <div className="flex items-start gap-3 p-4 bg-blue-500/5 rounded-xl border border-blue-500/10">
-              <AlertCircle className="text-blue-400 shrink-0 mt-0.5" size={16} />
-              <div className="space-y-1">
-                <p className="text-[11px] text-blue-200">Как это работает для пользователей</p>
-                <p className="text-[10px] text-blue-200/60 leading-relaxed">
-                  Пользователь заходит в раздел подписок и в поле промокода вводит одно из указанных ключевых слов. <br />
-                  Если промокод валиден и пользователь еще никогда не использовал пробный период через промокод, <br />
-                  для него автоматически за пару секунд генерируется VLESS подписка на 24 часа. <br />
-                  По окончании пробного периода пользователь сможет продлить подписку стандартным способом, пополнив баланс.
-                </p>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-black/30 rounded-xl border border-white/5">
+              <div className="space-y-0.5">
+                <span className="text-sm font-medium text-white">Режим универсальной ссылки подписки</span>
+                <p className="text-xs text-muted-foreground">Кому отображать единую ссылку на все устройства</p>
               </div>
+              <select
+                value={settings.UNIVERSAL_LINK_STATUS || 'all'}
+                onChange={(e) => setSettings({ ...settings, UNIVERSAL_LINK_STATUS: e.target.value })}
+                className="bg-secondary/50 border border-white/15 text-white text-xs font-bold rounded-lg px-3 py-2 outline-none focus:border-purple-500 transition-all font-mono"
+              >
+                <option value="all">Показывать всем (All Users)</option>
+                <option value="pro">Только Pro-пользователям</option>
+                <option value="none">Скрыть для всех</option>
+              </select>
             </div>
           </div>
         </motion.div>
-
-        {/* Universal Link Visibility Section */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-secondary/30 rounded-2xl border border-white/5 backdrop-blur-sm space-y-6"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-white/5">
-            <div className="p-2 bg-purple-500/10 rounded-lg text-purple-400">
-              <Globe size={20} />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-white">Универсальная ссылка подписки у юзеров</h2>
-              <p className="text-xs text-muted-foreground">Настройка видимости общей ссылки (одна ссылка на все устройства) во избежание обхода оплаты за доп. устройства</p>
-            </div>
-          </div>
-
-          <div className="grid gap-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 bg-white/5 rounded-xl border border-white/5">
-              <div className="space-y-1">
-                <p className="text-sm font-semibold text-white">Статус отображения ссылки</p>
-                <p className="text-xs text-muted-foreground">Кто будет видеть общую ссылку v2ray/vless подписки на дашборде</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  value={settings.UNIVERSAL_LINK_STATUS || 'all'}
-                  onChange={(e) => setSettings({ ...settings, UNIVERSAL_LINK_STATUS: e.target.value })}
-                  className="bg-secondary/50 border border-white/15 text-white text-xs font-bold rounded-lg px-3 py-2 outline-none focus:border-purple-500 transition-all font-mono"
-                >
-                  <option value="all">Показывать всем (All Users)</option>
-                  <option value="pro">Только Pro-пользователям (Pro Only)</option>
-                  <option value="none">Скрыть для всех (No/Hidden)</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 p-4 bg-purple-500/5 rounded-xl border border-purple-500/10">
-              <AlertCircle className="text-purple-400 shrink-0 mt-0.5" size={16} />
-              <div className="space-y-1">
-                <p className="text-[11px] text-purple-200">Монетизация на несколько устройств</p>
-                <p className="text-[10px] text-purple-200/60 leading-relaxed">
-                  По умолчанию пользователи получают универсальный URL подписки, который включает в себя ключи для ВСЕХ их добавленных устройств. <br />
-                  Если вы хотите монетизировать каждое устройство отдельно (чтобы пользователь платил за каждое дополнительное устройство отдельно и не мог поделиться одной ссылкой на все девайсы): <br />
-                  1. Выберите режим <b>"Только Pro-пользователям"</b> или <b>"Скрыть для всех"</b>. <br />
-                  2. Пользователи без Pro статуса вынуждены будут копировать и настраивать конфигурации индивидуально для каждого устройства, а администратор сможет брать плату за доп. слоты. <br />
-                  3. Вы можете даровать право "Pro" отдельным надежным пользователям через панель "Пользователи".
-                </p>
-              </div>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* System Maintenance Section */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="p-6 bg-red-500/5 rounded-2xl border border-red-500/10 backdrop-blur-sm space-y-6"
-        >
-          <div className="flex items-center gap-3 pb-4 border-b border-red-500/10">
-            <div className="p-2 bg-red-500/10 rounded-lg text-red-400">
-              <RefreshCw size={20} />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-white">Обслуживание системы</h2>
-              <p className="text-xs text-muted-foreground">Глобальные инструменты управления инфраструктурой</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
-            {/* Sync Card */}
-            <div className="p-4 bg-black/20 rounded-xl flex flex-col justify-between border border-white/5 space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-white">Синхронизация X-UI</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Принудительно переподключит всех активных пользователей к X-UI на всех серверах.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={handleFullSync}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 disabled:opacity-50 rounded-xl transition-colors font-bold text-xs border border-red-500/20"
-              >
-                {isSyncing ? <RefreshCw className="animate-spin" size={12} /> : <RefreshCw size={12} />}
-                Запустить синхронизацию
-              </button>
-            </div>
-
-            {/* GitHub Deploy Details Card */}
-            <div className="p-4 bg-blue-500/5 rounded-xl flex flex-col justify-between border border-blue-500/10 space-y-3 shadow-md shadow-blue-500/5">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-blue-400">Скрипт обновления (GitHub)</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Скопируйте скрипт ниже и выполните его в терминале (консоли) вашего сервера. Он стянет новые изменения с репозитория и перезапустит docker контейнеры.
-                </p>
-              </div>
-              <div className="relative group">
-                <div className="bg-black/40 border border-blue-500/20 rounded-xl p-3 font-mono text-[10px] text-blue-200 overflow-x-auto whitespace-pre">
-{`cd /opt/izinet && \\
-git pull && \\
-docker compose up -d --build && \\
-docker image prune -f`}
-                </div>
-                <button
-                  type="button"
-                  onClick={handleCopyDeployScript}
-                  className="absolute top-2 right-2 p-1.5 bg-blue-500/20 hover:bg-blue-500/40 text-blue-300 rounded-lg transition-colors border border-blue-500/30 backdrop-blur-md"
-                  title="Копировать скрипт"
-                >
-                  <Copy size={12} />
-                </button>
-              </div>
-            </div>
-
-            {/* VPN/RAM Diagnostic Terminal Script Card */}
-            <div className="p-4 bg-orange-500/5 rounded-xl flex flex-col justify-between border border-orange-500/10 space-y-3 shadow-md shadow-orange-500/5 col-span-1 md:col-span-2 lg:col-span-2">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-orange-400">Скрипт диагностики памяти и отвала VPN</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Если падает VPN и забивается RAM, выполните этот код в терминале сервера и скиньте результат разработчику для анализа логов docker и OOM Killer.
-                </p>
-              </div>
-              <div className="relative group mt-auto">
-                <div className="bg-black/40 border border-orange-500/20 rounded-xl p-3 font-mono text-[10px] text-orange-200 overflow-x-auto whitespace-pre">
-{`echo "=== RAM & DISK ===" && free -h && echo "" && df -h && echo "" && echo "=== DOCKER LOGS x3-ui ===" && docker logs --tail 50 x3-ui && echo "" && echo "=== OOM KILLS ===" && dmesg -T | grep -i oom`}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(`echo "=== RAM & DISK ===" && free -h && echo "" && df -h && echo "" && echo "=== DOCKER LOGS x3-ui ===" && docker logs --tail 50 x3-ui && echo "" && echo "=== OOM KILLS ===" && dmesg -T | grep -i oom`);
-                    toast.success('Скрипт диагностики скопирован в буфер обмена!');
-                  }}
-                  className="absolute top-2 right-2 p-1.5 bg-orange-500/20 hover:bg-orange-500/40 text-orange-300 rounded-lg transition-colors border border-orange-500/30 backdrop-blur-md"
-                  title="Копировать скрипт"
-                >
-                  <Copy size={12} />
-                </button>
-              </div>
-            </div>
-
-            {/* Repair / Coexistence Card */}
-            <div className="p-4 bg-black/20 rounded-xl flex flex-col justify-between border border-white/5 space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-white">Авторемонт VLESS & Nginx</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Запустит скрипт <code className="text-orange-400">repair_xui.py</code> для настройки VLESS Reality (443) + Nginx (3443) co-existence.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isRepairing}
-                onClick={handleRepairVless}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-yellow-500/10 text-yellow-400 hover:bg-yellow-500/20 disabled:opacity-50 rounded-xl transition-colors font-bold text-xs border border-yellow-500/20"
-              >
-                {isRepairing ? <RefreshCw className="animate-spin" size={12} /> : <RefreshCw size={12} />}
-                Ремонт портов и VLESS
-              </button>
-            </div>
-
-            {/* VPS Diagnostics Card */}
-            <div className="p-4 bg-black/20 rounded-xl flex flex-col justify-between border border-white/5 space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-white">Диагностика VPS сервера</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Проверит свободные порты, запущенные docker-контейнеры, SSL сертификаты и настройки БД.
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isDiagnosing}
-                onClick={handleDiagnoseVps}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-blue-500/10 text-blue-400 hover:bg-blue-500/20 disabled:opacity-50 rounded-xl transition-colors font-bold text-xs border border-blue-500/20"
-              >
-                {isDiagnosing ? <RefreshCw className="animate-spin" size={12} /> : <RefreshCw size={12} />}
-                Диагностика системы
-              </button>
-            </div>
-
-            {/* Regenerate All VPN Links Card */}
-            <div className="p-4 bg-black/20 rounded-xl flex flex-col justify-between border border-white/5 space-y-3">
-              <div className="space-y-1">
-                <h3 className="text-sm font-bold text-white">Обновить все VPN-ссылки</h3>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  Пересоздаст VLESS-ссылки для всех активных подписок с текущими настройками Reality (chrome fp, актуальный publicKey).
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isRegenerating}
-                onClick={handleRegenerateLinks}
-                className="w-full flex items-center justify-center gap-2 px-4 py-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 disabled:opacity-50 rounded-xl transition-colors font-bold text-xs border border-green-500/20"
-              >
-                {isRegenerating ? <RefreshCw className="animate-spin" size={12} /> : <RefreshCw size={12} />}
-                Обновить все ссылки
-              </button>
-            </div>
-          </div>
-
-          {/* Terminal Console Output */}
-          <div className="space-y-2 pt-2">
-            <div className="flex justify-between items-center ml-1">
-              <label className="text-xs font-mono text-zinc-400 uppercase tracking-wider">Интерактивная Веб-Консоль Логов (VPS Terminal):</label>
-              <button 
-                type="button" 
-                onClick={() => setSystemLogs(['[Консоль очищена пользователем]'])}
-                className="text-[10px] text-zinc-500 hover:text-zinc-300 font-mono underline"
-              >
-                Очистить экран
-              </button>
-            </div>
-            <div className="bg-neutral-950 font-mono text-[10px] md:text-xs p-4 rounded-xl border border-zinc-800 space-y-1.5 max-h-72 overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-800 select-all">
-              {systemLogs.map((log, idx) => {
-                let colorClass = 'text-zinc-300';
-                if (log.includes('[Ошибка]') || log.toLowerCase().includes('failed') || log.startsWith('❌')) colorClass = 'text-red-400 font-semibold';
-                if (log.toLowerCase().includes('success') || log.startsWith('✅')) colorClass = 'text-green-400 font-semibold';
-                if (log.startsWith('[Старт]') || log.startsWith('[Система]')) colorClass = 'text-cyan-400';
-                if (log.startsWith('===') || log.startsWith('---')) colorClass = 'text-zinc-500 font-bold';
-                return (
-                  <div key={idx} className="flex gap-2 leading-relaxed">
-                    <span className="text-zinc-600 shrink-0 select-none">~</span>
-                    <span className={colorClass}>{log}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </motion.div>
-
-        {/* Hysteria2 Section */}
-        <Hysteria2Section />
 
         <div className="sticky bottom-6 flex justify-end">
           <button
             type="submit"
             disabled={saving}
-            className="flex items-center gap-2 px-8 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all font-bold shadow-lg shadow-blue-600/20 active:scale-95"
+            className="flex items-center gap-2 px-8 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition-all font-bold shadow-lg shadow-blue-600/20 active:scale-95 text-sm"
           >
             {saving ? <RefreshCw className="animate-spin" size={18} /> : <Save size={18} />}
             {saving ? 'Сохранение...' : 'Сохранить изменения'}

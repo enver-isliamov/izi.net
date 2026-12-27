@@ -17,7 +17,11 @@ services:
       - XUI_HOST=http://x3-ui:2053
       - IS_DOCKER=true
     volumes:
+      - ./server:/app/server:ro
       - ./xui-db:/etc/x-ui
+      - ./backups:/app/backups
+      - /etc/hysteria:/etc/hysteria:ro
+      - ./.env:/app/.env:ro
       - /var/run/docker.sock:/var/run/docker.sock
     env_file:
       - .env
@@ -32,16 +36,22 @@ services:
     restart: unless-stopped
     ports:
       - "2053:2053"
-      - "443:443"
+      - "127.0.0.1:7443:443"
       - "2088:2088"
+      - "2022:2022"
+      - "2443:2443"
+      - "22053:22053"
+      - "2087:2087"
     dns:
       - 8.8.8.8
       - 1.1.1.1
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
+      - ./server:/app/server:ro
       - ./xui-db:/etc/x-ui
       - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./bin/xray-linux-amd64:/app/bin/xray-linux-amd64:ro
     networks:
       - izinet-net
     healthcheck:
