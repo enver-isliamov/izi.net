@@ -211,3 +211,61 @@ test('mapExitInbound: HTTP header на 2443 даёт предупреждени�
   assert.equal(info.headerType, 'http');
   assert.ok(info.warnings.some((item) => item.includes('header.type=http')));
 });
+
+test('buildRelayConfig: ws-tls outbound без flow и allowInsecure с сохранением RU-direct', () => {
+  const wsUpstream = {
+    host: 'izinet.online',
+    port: 443,
+    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    transport: 'ws-tls' as const,
+    sni: 'izinet.online',
+    wsPath: '/izinet-ws',
+    wsHost: 'izinet.online',
+  };
+  const cfg: any = buildRelayConfig({ privateKey, uuid: relayUuid, shortId, port: 10443, sni: 'dl.google.com', upstream: wsUpstream });
+  const outbound = cfg.outbounds.find((item: any) => item.tag === 'cascade-exit');
+  assert.ok(outbound, 'нет cascade-exit');
+  assert.equal(outbound.settings.vnext[0].address, 'izinet.online');
+  assert.equal(outbound.settings.vnext[0].port, 443);
+  assert.equal(outbound.settings.vnext[0].users[0].id, wsUpstream.uuid);
+  assert.equal('flow' in outbound.settings.vnext[0].users[0], false);
+  assert.equal(outbound.streamSettings.network, 'ws');
+  assert.equal(outbound.streamSettings.security, 'tls');
+  assert.deepEqual(outbound.streamSettings.tlsSettings.alpn, ['http/1.1']);
+  assert.equal(outbound.streamSettings.tlsSettings.serverName, 'izinet.online');
+  assert.equal('allowInsecure' in outbound.streamSettings.tlsSettings, false);
+  assert.equal(outbound.streamSettings.wsSettings.path, '/izinet-ws');
+  assert.equal(outbound.streamSettings.wsSettings.host, 'izinet.online');
+  const rules = cfg.routing.rules as any[];
+  assert.ok(rules.some((rule) => rule.outboundTag === 'direct' && rule.domain?.includes('geosite:category-ru')), 'нет RU-direct domain rule');
+  assert.ok(rules.some((rule) => rule.outboundTag === 'cascade-exit'), 'нет cascade catch-all');
+  assert.deepEqual(cfg.inbounds.map((item: any) => item.tag), ['relay-in', 'relay-grpc', 'relay-xhttp', 'relay-ws', 'relay-socks']);
+});
+
+test('validateUpstream: ws-tls без publicKey/shortId и валидация wsPath/transport', () => {
+  assert.deepEqual(validateUpstream({
+    host: 'izinet.online',
+    port: 443,
+    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    transport: 'ws-tls',
+    sni: 'izinet.online',
+    wsPath: '/izinet-ws',
+    wsHost: 'izinet.online',
+  }), []);
+
+  const badPath = validateUpstream({
+    host: 'izinet.online',
+    port: 443,
+    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    transport: 'ws-tls',
+    sni: 'izinet.online',
+    wsPath: 'no-slash; id',
+  });
+  assert.ok(badPath.some((item) => item.includes('upstream.wsPath')));
+
+  const badTransport = validateUpstream({
+    ...upstream,
+    transport: 'quic' as any,
+  });
+  assert.ok(badTransport.some((item) => item.includes('upstream.transport')));
+});
