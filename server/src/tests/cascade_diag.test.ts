@@ -67,10 +67,10 @@ test('probeSshBanner: открытый TCP без баннера ловит бл
     const res = await probeSshBanner('127.0.0.1', port, 250);
     assert.equal(res.tcpConnected, true);
     assert.equal(res.bannerReceived, false);
-    const failCls = classifySshBannerResult(res, '104.143.201.3', 48390, true);
+    const failCls = classifySshBannerResult(res, '198.51.100.10', 48390, true);
     assert.equal(failCls.status, 'fail');
     assert.ok(failCls.detail.includes('Антипаттерн №13'));
-    const warnCls = classifySshBannerResult(res, '104.143.201.3', 48390, false);
+    const warnCls = classifySshBannerResult(res, '198.51.100.10', 48390, false);
     assert.equal(warnCls.status, 'warn');
     assert.ok(warnCls.detail.includes('Антипаттерн №13'));
   } finally {
@@ -128,7 +128,7 @@ test('parseHostCascadeSnapshot: разбирает срез служб и усе
   const snap = parseHostCascadeSnapshot([
     'ws_service=active',
     'ws_port8080=yes',
-    'ws_config=/izinet-ws|4a668db8-full-secret-uuid|1',
+    'ws_config=/izinet-ws|11111111-full-secret-uuid|1',
     'nginx_service=active',
     'nginx_ws_location=yes',
     'tunnel_service=activating',
@@ -139,7 +139,7 @@ test('parseHostCascadeSnapshot: разбирает срез служб и усе
   assert.equal(snap.wsService, 'active');
   assert.equal(snap.wsPort8080, true);
   assert.equal(snap.wsPath, '/izinet-ws');
-  assert.equal(snap.wsUuidPrefix, '4a668db8');
+  assert.equal(snap.wsUuidPrefix, '11111111');
   assert.equal(snap.wsClientsCount, 1);
   assert.equal(snap.nginxService, 'active');
   assert.equal(snap.nginxWsLocation, true);
@@ -162,7 +162,7 @@ test('checkExitCascadeInboundForExit: выбирает только настро
     ],
   };
   const brokenExit = {
-    server: { id: 'nl1', name: 'Amsterdam', ip: '89.125.17.44', domain: 'vpn.izinet.online', api_url: 'http://x3-ui:2053' },
+    server: { id: 'nl1', name: 'Amsterdam', ip: '203.0.113.20', domain: 'vpn.izinet.online', api_url: 'http://x3-ui:2053' },
     inbounds: [
       {
         port: 2443,
@@ -173,7 +173,7 @@ test('checkExitCascadeInboundForExit: выбирает только настро
     ],
   };
 
-  const res = checkExitCascadeInboundForExit([healthyOther, brokenExit], { exitHost: '89.125.17.44', exitPort: 2443 });
+  const res = checkExitCascadeInboundForExit([healthyOther, brokenExit], { exitHost: '203.0.113.20', exitPort: 2443 });
   assert.equal(res.status, 'fail');
   assert.ok(res.detail.includes('Amsterdam'));
   assert.ok(res.detail.includes('fix_exit_2443_header.py'));
@@ -185,7 +185,7 @@ test('checkExitCascadeInboundForExit: выбирает только настро
   const loopbackHint = checkExitCascadeInboundForExit(
     [healthyOther, brokenExit],
     { exitHost: '127.0.0.1', exitPort: 2443, tunnel: true },
-    '89.125.17.44'
+    '203.0.113.20'
   );
   assert.equal(loopbackHint.status, 'fail');
   assert.ok(loopbackHint.detail.includes('Amsterdam'));
@@ -210,7 +210,7 @@ test('checkExitCascadeInboundForExit: выбирает только настро
 
   const loadErr = checkExitCascadeInboundForExit(
     [healthyOther, { server: brokenExit.server, inbounds: [], loadError: 'ECONNREFUSED' }],
-    { exitHost: '89.125.17.44', exitPort: 2443 }
+    { exitHost: '203.0.113.20', exitPort: 2443 }
   );
   assert.equal(loadErr.status, 'fail');
   assert.ok(loadErr.detail.includes('Amsterdam'));
@@ -249,8 +249,8 @@ test('probeWsUpgrade: connectHost + servername проходит валидаци
       [
         'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
         '-keyout', keyPath, '-out', certPath,
-        '-subj', '/CN=cdn.izinet.online',
-        '-addext', 'subjectAltName=DNS:cdn.izinet.online',
+        '-subj', '/CN=cdn.example.test',
+        '-addext', 'subjectAltName=DNS:cdn.example.test',
       ],
       { stdio: 'ignore' }
     );
@@ -266,7 +266,7 @@ test('probeWsUpgrade: connectHost + servername проходит валидаци
       sock.on('close', () => sockets.delete(sock));
     });
     server.on('upgrade', (req, socket) => {
-      assert.equal(req.headers.host?.split(':')[0], 'cdn.izinet.online');
+      assert.equal(req.headers.host?.split(':')[0], 'cdn.example.test');
       socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
     });
 
@@ -282,7 +282,7 @@ test('probeWsUpgrade: connectHost + servername проходит валидаци
       });
     });
 
-    const okRes = await probeWsUpgrade(`https://cdn.izinet.online:${port}/izinet-ws`, 2000, {
+    const okRes = await probeWsUpgrade(`https://cdn.example.test:${port}/izinet-ws`, 2000, {
       connectHost: '127.0.0.1',
       ca: cert,
     });
@@ -290,13 +290,13 @@ test('probeWsUpgrade: connectHost + servername проходит валидаци
     assert.equal(okRes.statusCode, 101);
     assert.equal(classifyWsUpgradeResult(okRes, 'Gcore CDN').status, 'ok');
 
-    const badRes = await probeWsUpgrade(`https://wrong.izinet.online:${port}/izinet-ws`, 2000, {
+    const badRes = await probeWsUpgrade(`https://wrong.example.test:${port}/izinet-ws`, 2000, {
       connectHost: '127.0.0.1',
       ca: cert,
     });
     assert.equal(badRes.upgraded, false);
     assert.equal(badRes.statusCode, 0);
-    assert.ok(badRes.error, 'ожидалась ошибка проверки TLS SAN для wrong.izinet.online');
+    assert.ok(badRes.error, 'ожидалась ошибка проверки TLS SAN для wrong.example.test');
   } finally {
     for (const s of sockets) s.destroy();
     if (server) {

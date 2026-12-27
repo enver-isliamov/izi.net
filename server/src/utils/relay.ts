@@ -14,6 +14,8 @@ export interface RelaySettings {
   exitHost?: string;
   exitPort?: number;
   tunnel?: boolean;
+  cdnWsUrl?: string;
+  cdnConnectHost?: string;
 }
 
 const KEY = process.env.RELAY_SETTINGS_KEY || 'RELAY_CASCADE';
@@ -37,6 +39,8 @@ export async function getRelaySettings(): Promise<RelaySettings | null> {
       exitHost: v.exitHost,
       exitPort: Number(v.exitPort) || undefined,
       tunnel: Boolean(v.tunnel),
+      cdnWsUrl: v.cdnWsUrl ? String(v.cdnWsUrl).trim() : undefined,
+      cdnConnectHost: v.cdnConnectHost ? String(v.cdnConnectHost).trim() : undefined,
     };
   } catch {
     return null;

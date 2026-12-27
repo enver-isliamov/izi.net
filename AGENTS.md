@@ -17,7 +17,12 @@
 - Все планы и задачи фиксируются в `PLAN.md` или `Todo.md`. Выполненные задачи должны помечаться галочками `- [x]`, их контент **не удаляется** — это позволяет отслеживать хронологию (Timeline) разработки.
 
 ## ⚙️ 3. ИНСТРУКЦИИ ПО НАПИСАНИЮ КОДА (Clean Architecture & Best Practices)
-1. **Безопасность.** Секретные данные (API-ключи, merchant_id, токены Telegram бота) не должны попадать в публичный репозиторий GitHub. Все они должны храниться либо в БД Supabase (таблица настроек), либо в защищенных `.env`. Глубокие мутации БД проводятся на серверной части (`server.ts`).
+1. **Безопасность (Репозиторий всегда публичный — `SEC-SANITIZE-001`).** Аккаунт GitHub не поддерживает перевод `izi.net` в Private, поэтому **репозиторий ВСЕГДА публичный**. Категорически запрещено коммитить в код, документацию, тесты, сообщения коммитов и описания PR:
+   - API-ключи, `merchant_id`, токены Telegram бота, пароли, SSH-ключи;
+   - реальные IP боевых серверов (`<RELAY_IP>`, `<EXIT_IP>`) и CDN Anycast (`<CDN_ANYCAST_IP>`, `<CDN_CUSTOMER_POOL_IP>`);
+   - идентификаторы ВМ (`VM-*`), ID ресурсов CDN (`<CDN_RESOURCE_ID>`), технические домены/CNAME провайдера CDN (`<CDN_ORIGIN_CNAME>`);
+   - субдомены-алиасы обхода (`cdn.*` / `<CDN_ALIAS>`), боевые UUID (включая `<WS_UUID>`), точные timestamp-имена бэкапов.
+   Все боевые значения хранятся **только** в БД Supabase (`settings`: `RELAY_CASCADE`, `WS_FALLBACK_LINK`, опционально `CASCADE_CDN_CONFIG`; таблица `vpn_servers`), в защищённом `.env` / `/etc/izinet/cascade.env` или в живых конфигах вне git. В документации используются плейсхолдеры (`<RELAY_IP>`, `<EXIT_IP>`, `<CDN_ANYCAST_IP>`, `<CDN_CUSTOMER_POOL_IP>`, `<CDN_ALIAS>`, `<CDN_ORIGIN_CNAME>`, `<CDN_RESOURCE_ID>`, `<WS_UUID>`, `<timestamp>`), в тестах — RFC 5737 (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`), `*.example.test` и фиктивный UUID. Глубокие мутации БД проводятся на серверной части (`server.ts`).
 2. **Отказоустойчивость (Graceful Degradation & Fallbacks).** Используйте опциональные цепочки объектов (`data?.value`). Если сторонний API отвечает ошибкой (таймауты X-UI, сбои Enot HMAC подписей), сервер не должен завершать работу (crash). Возвращайте корректные ошибки на клиент или переходите на резервную логику проверки (`fallback` API).
 3. **Строгая типизация.** Не используйте `any` где это возможно. Используйте четкие интерфейсы.
 4. **Интерфейс (UI).** Строго придерживаетесь единой стилистики, созданной в проекте (минимализм, Tailwind CSS, темная тема). Компоненты UI должны браться из `/src/components/ui` и быть стабильным (использовать `React.forwardRef`).
@@ -60,14 +65,14 @@
 
 ## 🚫 7. РЕЕСТР НЕРАБОЧИХ МЕТОДОВ И АНТИПАТТЕРНОВ (Обязательно к прочтению)
 - **Файл реестра:** [`docs/ANTI_PATTERNS.md`](docs/ANTI_PATTERNS.md).
-- **Эталонная рабочая схема каскада (зафиксирована 27.12.2026):** [`docs/WORKING-CASCADE.md`](docs/WORKING-CASCADE.md) — `104.143.201.3:48390` → Gcore CDN Anycast `92.223.84.84:443/izinet-ws` (`SNI/Host=cdn.izinet.online`, `fp=firefox`) → `89.125.17.44` (`nginx :3443` → `izinet-ws.service` `:8080`).
+- **Эталонная рабочая схема каскада (зафиксирована 27.12.2026):** [`docs/WORKING-CASCADE.md`](docs/WORKING-CASCADE.md) — `<RELAY_IP>:48390` → Gcore CDN Anycast `<CDN_ANYCAST_IP>:443/izinet-ws` (`SNI/Host=<CDN_ALIAS>`, `fp=firefox`) → `<EXIT_IP>` (`nginx :3443` → `izinet-ws.service` `:8080`).
 - **Жесткое требование:** Перед предложением любых изменений в сетевой конфигурации, протоколах VPN (VLESS Reality, Hysteria2, WebSocket), DNS (Cloudflare/Gcore) или параметрах TLS — **ОБЯЗАТЕЛЬНО** прочтите `docs/ANTI_PATTERNS.md` и `docs/WORKING-CASCADE.md`.
 - **Запрет возврата:** Категорически запрещено повторно предлагать методы, признанные нерабочими:
   - серые облака для корневого сайта, фрагментация TLS поверх Reality (а также `mixed-sni-case` и `enable-padding` в Hiddify), SNI `gateway.icloud.com`, порт 24433 для Hysteria, дефолтный буфер Nginx preread;
-  - **(№13)** прямой TCP/SSH/TLS/UDP 443 и reverse SSH-туннель `127.0.0.1:2443` между московским Relay (`104.143.201.3`) и Exit (`89.125.17.44`);
+  - **(№13)** прямой TCP/SSH/TLS/UDP 443 и reverse SSH-туннель `127.0.0.1:2443` между московским Relay (`<RELAY_IP>`) и Exit (`<EXIT_IP>`);
   - **(№14)** `fp=chrome` или `fp=none` для CDN WS outbound с московского Relay (использовать только `fp=firefox`);
-  - **(№15)** Cloudflare WS `izinet.online` с Relay (все IP, `TLS 1.2`, альт-порты `8443/2053/2083/2087/2096`, `fragment=tlshello`/`1-3`), клиентский DNS-пул Gcore `92.223.84.253` (лимит 16 КБ / 3.4 КБ ТСПУ), мёртвый IP `104.16.132.229` (`NL3`), а также проверка каскада только по `api.ipify.org` без throughput-теста `≥ 64 КБ`;
-  - **(№16)** Gcore CDN (`cdn.izinet.online`) без статуса `Active`, без `Aliases` / Let's Encrypt SSL / WebSockets в Gcore или с проксированным (оранжевым) CNAME в Cloudflare.
+  - **(№15)** Cloudflare WS `izinet.online` с Relay (все IP, `TLS 1.2`, альт-порты `8443/2053/2083/2087/2096`, `fragment=tlshello`/`1-3`), клиентский DNS-пул Gcore `<CDN_CUSTOMER_POOL_IP>` (лимит 16 КБ / 3.4 КБ ТСПУ), мёртвый IP `<CF_DEAD_IP>` (`NL3`), а также проверка каскада только по `api.ipify.org` без throughput-теста `≥ 64 КБ`;
+  - **(№16)** Gcore CDN (`<CDN_ALIAS>`) без статуса `Active`, без `Aliases` / Let's Encrypt SSL / WebSockets в Gcore или с проксированным (оранжевым) CNAME в Cloudflare.
 - **Пополнение реестра:** Если в ходе работы любой метод/протокол оказывается заблокированным или нерабочим в сетях РФ — **НЕМЕДЛЕННО** зафиксируйте его в `docs/ANTI_PATTERNS.md` с описанием первопричины.
 
 ---
@@ -141,7 +146,7 @@ curl -sSL https://raw.githubusercontent.com/enver-isliamov/izi.net/main/install.
 
 ### Критические требования:
 - Домен → A-запись на IP сервера
-- Cloudflare: **DNS Only** (серое облако), НЕ Proxied!
+- Cloudflare: **DNS Only** (серое облако) **только на этапе первичной установки (`install.sh` / выпуск Let's Encrypt)**; после выпуска сертификата корневой домен сайта переключается на **Proxied** (оранжевое облако, см. `docs/ANTI_PATTERNS.md` №1), а `vpn.*` и `<CDN_ALIAS>` остаются **DNS Only**.
 - Nginx слушает **3443** (не 443 — порт 443 занят Xray)
 - Reality ключи генерируются автоматически — хардкод запрещён
 

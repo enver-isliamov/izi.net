@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # inbound_healthcheck.sh — автопроверка живости инбаундов и контейнеров. Только чтение.
-# Установка на сервере (VM-846997):
+# Установка на Exit-сервере:
 #   install -m 755 inbound_healthcheck.sh /usr/local/bin/inbound_healthcheck.sh
 #   printf '*/10 * * * * root /usr/local/bin/inbound_healthcheck.sh >/dev/null 2>&1\n' > /etc/cron.d/inbound-health
 # Лог: /var/log/inbound_health.log (строки с FAIL = сигнал сбоя)
