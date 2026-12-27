@@ -12,4 +12,5 @@
 - When resolving bugs, record them in `fix.md` with format: `- [x] [YYYY-MM-DD HH:MM] **SYS/BUG-ID**: Description`.
 - Tag critical code changes with `// FIX-ID: Description`.
 - Apply Ponytail mindset: smallest complete change, no over-engineering, use `skills/ponytail*`.
+- Public Repo Only (`SEC-SANITIZE-001`): `izi.net` is ALWAYS public. Never commit real server/CDN IPs, VM IDs, CDN resource IDs, technical CDN CNAMEs, bypass `cdn.*` aliases, live UUIDs, keys, or tokens — use Supabase / `.env` / `/etc/izinet/cascade.env`, placeholders in docs, and RFC 5737 / `*.example.test` in tests.
 - Always check type safety: `npm run lint` and `npm run build` must pass.

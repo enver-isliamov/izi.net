@@ -35,6 +35,7 @@
   - **Для Reality фрагментация TLS КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНА.**
   - Reality маскируется легитимным доменным именем (`docs.yandex.ru`, `dl.google.com`), ТСПУ не видит в нем запрещенного ресурса и пропускает без фрагментации.
   - Фрагментация полезна ТОЛЬКО для WebSocket (`izinet_WS_Direct`), но не для Reality.
+  - В клиенте Hiddify для стабильной работы Reality и каскада `MSK_AMS` вместе с `enable-tls-fragment: false` также отключать `mixed-sni-case` и `enable-padding`.
 
 ---
 
@@ -51,7 +52,7 @@
 
 ## ❌ АНТИПАТТЕРН 4: Прямое подключение Reality исключительно через порт 443
 
-- **Что пробовали:** Развертывание узлов Reality только на стандартном порту `443` к IP `89.125.17.44`.
+- **Что пробовали:** Развертывание узлов Reality только на стандартном порту `443` к IP `<EXIT_IP>`.
 - **Симптом:** На некоторых провайдерах (МТС Крым, мобильные операторы Юга РФ) соединения на порт 443 к IP хостинга HOSTKEY глушатся по таймауту (16 секунд до сброса).
 - **Первопричина (Root Cause):** Повышенное внимание ТСПУ к порту 443 на IP-пулах популярных зарубежных хостинг-провайдеров.
 - **Правильное рабочее решение:** Всегда предоставлять в подписке резервные протоколы на свободных портах:
@@ -171,24 +172,68 @@
   1. **Блокировка Cloudflare CDN и Cloudflare NS ТСПУ:** Корневой домен `izinet.online` проксируется через Cloudflare CDN, пулы IP которого в РФ заблокированы. Поддомен `vpn.izinet.online` смотрит на чистый IP, но его NS-серверы принадлежат Cloudflare (`martin.ns.cloudflare.com`). В мобильных сетях РФ (МТС/Крым) DNS-запросы к NS Cloudflare сбрасываются ТСПУ, поэтому телефон без VPN не может отрезолвить даже незаблокированный поддомен. Кроме того, HTTPS-запрос с SNI `*.izinet.online` фильтруется ТСПУ по имени хоста.
   2. **Поломка балансировщика Hiddify верхними мертвыми узлами:** Когда верхние узлы в подписке недоступны, Hiddify при запуске тратит секунды на их таймауты и глушит весь исходящий трафик туннеля.
 - **Правильное рабочее решение:**
-  1. **Прямой IP по обычному HTTP (порт 80) для подписки:** Ссылка вида `http://89.125.17.44/api/sub/<uuid>` работает без обращения к DNS-серверам, без TLS-рукопожатия (нет SNI) и мимо Cloudflare CDN. Проверена с узлов РФ — отдает HTTP 200 OK за 300 мс даже на мобильных сетях с жестким ТСПУ.
+  1. **Прямой IP по обычному HTTP (порт 80) для подписки:** Ссылка вида `http://<EXIT_IP>/api/sub/<uuid>` работает без обращения к DNS-серверам, без TLS-рукопожатия (нет SNI) и мимо Cloudflare CDN. Проверена с узлов РФ — отдает HTTP 200 OK за 300 мс даже на мобильных сетях с жестким ТСПУ.
   2. **Строгая приоритизация прямых IP-узлов в подписке:** Первыми в подписке всегда отдаются проверенные зарубежные Reality-узлы с чистым камуфляжем (`www.microsoft.com`, `www.samsung.com`), Hysteria 2 на UDP 443 и прямой VLESS WebSocket. Заблокированные CDN-ноды сдвинуты в самый конец подписки как резервные.
 
 ---
 
-## ❌ АНТИПАТТЕРН 13: Прямой TCP/SSH/TLS-канал между московским Relay (`104.143.201.3`) и голландским Exit (`89.125.17.44`)
+## ❌ АНТИПАТТЕРН 13: Прямой TCP/SSH/TLS/UDP-канал между московским Relay (`<RELAY_IP>`) и голландским Exit (`<EXIT_IP>`)
 
-- **Что пробовали:** Передача трафика каскада между московским relay (`104.143.201.3`) и exit (`89.125.17.44`) напрямую по TCP — сначала прямой TLS/Reality relay→exit, затем reverse SSH-туннель exit→relay (`127.0.0.1:2443` через порт `48390`).
+- **Что пробовали:**
+  1. Передача трафика каскада между московским relay (`<RELAY_IP>`) и exit (`<EXIT_IP>`) напрямую по TCP — сначала прямой TLS/Reality relay→exit, затем reverse SSH-туннель exit→relay (`127.0.0.1:2443` через порт `48390`).
+  2. Прямой **UDP 443 (Hysteria2 Relay → Exit `<EXIT_IP>`)**.
+  3. Прямой TCP к другим зарубежным хостингам (`Hetzner <FOREIGN_VPS_IP>`, `discord.com <DISCORD_IP>`).
 - **Симптом:**
-  - После перезагрузки обоих серверов 27.12.2026 (`06:51 UTC`) ICMP (64B и 1400B с DF) и TCP SYN/ACK между `104.143.201.3` и `89.125.17.44` проходят без потерь (`0% packet loss`, порты 22/80/443/2022/2088/2443/22053/48390 открыты).
+  - После перезагрузки обоих серверов 27.12.2026 (`06:51 UTC`) ICMP (64B и 1400B с DF) и TCP SYN/ACK между `<RELAY_IP>` и `<EXIT_IP>` проходят без потерь (`0% packet loss`, порты 22/80/443/2022/2088/2443/22053/48390 открыты).
   - Но **любой TCP-payload** в обе стороны зависает и обрывается с 0 байт ответа: `Connection timed out during banner exchange` для SSH (`48390` и `22`), таймаут HTTP `80`, таймаут TLS handshake на `443`, `2022`, `2088`, `2443`.
+  - Прямой UDP 443 (Hysteria2 Relay → Exit) и прямой TCP до `Hetzner <FOREIGN_VPS_IP>` / `discord.com <DISCORD_IP>` также дают таймаут (`0 Б`).
   - Порт `127.0.0.1:2443` на relay закрыт (`Connection refused`), зарубежный трафик клиентов получает `Connection reset by peer` / `EOF`, тогда как RU-direct через Москву продолжает работать (`HTTP 302`).
   - В `izinet-relay-tunnel.service` без `-o BatchMode=yes -o ConnectTimeout=15` процесс `ssh` зависал в `active (running)` на 15+ минут без рестарта.
-- **Первопричина (Root Cause):** Фильтрация/ТСПУ на трансграничном маршруте между IP московского relay и IP зарубежного хостинга (Амстердам): TCP-рукопожатие и ICMP пропускаются, но полезная нагрузка (SSH/HTTP/TLS) дропается в обе стороны.
+- **Первопричина (Root Cause):** Фильтрация/ТСПУ на трансграничном маршруте между IP московского relay и IP зарубежных хостингов (Hostkey Амстердам, Hetzner): TCP-рукопожатие и ICMP пропускаются, но полезная нагрузка (SSH/HTTP/TLS) и UDP 443 дропаются.
 - **Правильное рабочее решение:**
-  - Использовать **VLESS + WebSocket + TLS через Cloudflare CDN** (`izinet.online:443`, path `/izinet-ws`) в outbound `cascade-exit` на московском relay (скрипт `scripts/apply_relay_cf_cascade.py`).
-  - Проверено 27.12.2026: `curl https://izinet.online/api/health` с московского relay отдаёт `HTTP 200`, а на exit уже работает `izinet-ws.service` (`127.0.0.1:8080`, `/izinet-ws`) за Nginx.
+  - Использовать **VLESS + WebSocket + TLS через Gcore CDN Anycast `<CDN_ANYCAST_IP>:443/izinet-ws`** (`SNI=<CDN_ALIAS>`, `Host=<CDN_ALIAS>`, `fp=firefox`) в outbound `cascade-exit` на московском relay (дефолт в `scripts/apply_relay_cf_cascade.py`). Первоначальный перевод на Cloudflare WS (`izinet.online:443`) с Relay **больше не использовать** — он упёрся в 16КБ-лимит ТСПУ (см. Антипаттерн 15).
+  - На exit уже работает `izinet-ws.service` (`127.0.0.1:8080`, `/izinet-ws`) за Nginx (`:3443`).
   - В `izinet-relay-tunnel.service` добавлены `-o BatchMode=yes -o ConnectTimeout=15`, чтобы резервный юнит не зависал при сбое SSH-баннера.
+
+---
+
+## ❌ АНТИПАТТЕРН 14: uTLS `fingerprint="chrome"` или нативный Go TLS (`fp=none`) для CDN WS outbound (Gcore / Cloudflare) с московского Relay
+
+- **Что пробовали:** `cascade-exit` (VLESS + WS + TLS через CDN на порту `443`, `/izinet-ws`) на московском relay (`Xray 26.10.31 / Go 1.27.4`) с `fingerprint: "chrome"` и без `fingerprint` (`fp=none`).
+- **Симптом:** `curl --socks5-hostname 127.0.0.1:1080 https://api.ipify.org` зависает по таймауту (`HTTP 000`, 10–15 с), в debug-логе Xray соединение останавливается на `dialing to tcp:<cdn-host>:443`.
+- **Первопричина (Root Cause):** uTLS `chrome` и нативный `crypto/tls` Go 1.24+/1.27 отправляют крупный постквантовый TLS ClientHello (`X25519MLKEM768`, разбивается на 2 TCP-сегмента), который дропается ТСПУ на маршруте Москва → CDN.
+- **Правильное рабочее решение:** Использовать **`fingerprint: "firefox"`** для CDN WS outbound с московского Relay (обязательно для рабочего **Gcore Anycast `<CDN_ANYCAST_IP>` / `<CDN_ALIAS>`**; задано по умолчанию в `scripts/apply_relay_cf_cascade.py` и `server/src/services/relay.service.ts`). Сам Cloudflare `izinet.online` с Relay не использовать из-за 16КБ-лимита ТСПУ (см. Антипаттерн 15).
+
+---
+
+## ❌ АНТИПАТТЕРН 15: Каскад с московского Relay (`<RELAY_IP>`) через Cloudflare CDN (`izinet.online`) и клиентский IP-пул Gcore (`<CDN_CUSTOMER_POOL_IP>`) — ТСПУ-лимит 16 КБ / 3.4 КБ
+
+- **Что пробовали (все варианты подтверждённо не работают, повторно не предлагать):**
+  1. Cloudflare WS `izinet.online:443/izinet-ws` (`fp=firefox`) на всех 3 IP (`<CF_IP_1>`, `<CF_IP_2>`, `<CF_IP_3>`) — включая прямой `curl` кэшированного `cf-cache-status: REVALIDATED` JS-бандла `izinet.online/assets/*.js`.
+  2. Альтернативные HTTPS-порты Cloudflare: `8443` → `HTTP 521`, `2053` → `HTTP 525`, `2083` → `HTTP 521`, `2087` → `HTTP 404`, `2096` → `HTTP 521`.
+  3. Понижение до `TLS 1.2` (`--tls-max 1.2`) на порту `443` Cloudflare — всё равно зависает на `12 290 Б`.
+  4. Xray `freedom` TLS fragmentation (`fragment=tlshello` `10-20`/`1-2`, `fragment=1-3` `5-15`/`1-2`) на портах `443` и `8443` — обрыв на `5 506 Б` или таймаут `0 Б`.
+  5. Подключение к Gcore CDN по клиентскому DNS-пулу **`<CDN_CUSTOMER_POOL_IP>`** (в него резолвятся `<CDN_ALIAS>` и `<CDN_ORIGIN_CNAME>` по системному DNS).
+  6. Валидация каскада только по 12-байтному `api.ipify.org` без throughput-проверки `≥ 64 КБ` (маскирует обрыв на 16 КБ).
+  7. Мёртвый IP `izinet_Cloudflare_NL3` (`<CF_DEAD_IP>`, `HTTP 403 Forbidden`).
+- **Симптом:**
+  - Мелкие запросы (`api.ipify.org` 12 Б, DNS `1.1.1.1:53`, `500 Б`, `4000 Б`) проходят успешно (`HTTP 200`, `<EXIT_IP>`), но **любая загрузка >16 КБ** (Google, YouTube, `speed.cloudflare.com/__down?bytes=10000+` через туннель и даже кэшированный `REVALIDATED` JS-бандл напрямую с `izinet.online`) намертво зависает ровно на **`11 952–12 290 Б` тела** (+ ~4 КБ TLS = 16 КБ) на Cloudflare и ровно на **`3 440 Б`** (прямой `curl`) / **`5 521 Б`** (Xray WS) на Gcore `<CDN_CUSTOMER_POOL_IP>`.
+  - При этом собственные домены Cloudflare (`www.cloudflare.com` 1.37 МБ, `cdnjs.cloudflare.com` 87 КБ, `speed.cloudflare.com` 64 КБ), `raw.githubusercontent.com` (Fastly, 48 КБ), `google.com` (92 КБ) и **основной Anycast-IP Gcore `<CDN_ANYCAST_IP>`** качаются без лимита.
+- **Первопричина (Root Cause):** ТСПУ на маршруте провайдера московского relay применяет жёсткий лимит ~16 КБ на TCP-соединение для сторонних доменов за Cloudflare (`izinet.online`) и ~3.4 КБ для клиентского IP-пула Gcore (`<CDN_CUSTOMER_POOL_IP>`), не обходимый сменой Cloudflare IP, `TLS 1.2`, альт-портами или `fragment=tlshello`; одновременно заблокированы прямые IP зарубежных хостингов (Hostkey `<EXIT_IP>` по TCP payload и UDP 443, Hetzner `<FOREIGN_VPS_IP>`).
+- **Правильное рабочее решение:**
+  1. Никогда не считать каскад рабочим только по 12-байтной проверке `api.ipify.org` — обязателен throughput-тест `≥ 64 КБ` (`scripts/apply_relay_cf_cascade.py`).
+  2. **Рабочий каскад Москва → Амстердам (зафиксирован 27.12.2026):** подключаться по TCP к основному Anycast-IP Gcore **`<CDN_ANYCAST_IP>:443`** с `SNI=<CDN_ALIAS>`, `Host=<CDN_ALIAS>`, `path=/izinet-ws`, `fp=firefox` (установлено по умолчанию в `scripts/apply_relay_cf_cascade.py`). Живой замер с `<RELAY_IP>`: прямой JS-бандл `1.38 МБ` за `0.44 с`, `google` `90 КБ` за `0.42 с`, `youtube` `910 КБ` за `0.63 с` (`1.43 МБ/с`), `500 КБ` за `0.54 с`, 6× параллельных `64 КБ` за `0.68–0.81 с`, RU-direct `HTTP 302`.
+  3. **Проверенный резерв на случай ротации Anycast-IP Gcore:** **Fastly CDN** (`<FASTLY_IP_1>` / `<FASTLY_IP_2>`, проверено с Relay: `110 КБ` за `0.67 с` и `48 КБ` за `1.62 с`).
+  4. Для пользователей, у чьего ISP Cloudflare не режется, `izinet_Cloudflare_*` остаётся только как аварийный fallback при отключённом каскаде (без мёртвого `NL3` `<CF_DEAD_IP>`).
+
+---
+
+## ❌ АНТИПАТТЕРН 16: Gcore CDN (`<CDN_ALIAS>`) без статуса Active, без Aliases / Let's Encrypt SSL в Gcore или с проксированным (оранжевым) CNAME в Cloudflare
+
+- **Что пробовали:** Подключение `cascade-exit` к `<CDN_ALIAS>:443` при статусе ресурса Gcore `Processing`, `Aliases = 0` и выключенном SSL в Gcore (в расчёте на Edge/Universal сертификат Cloudflare).
+- **Симптом:** `transport/internet/websocket: failed to dial to <CDN_ALIAS>:443 > remote error: tls: internal error`, `curl: (35) Recv failure: Connection reset by peer`.
+- **Первопричина (Root Cause):** `CNAME <CDN_ALIAS> → <CDN_ORIGIN_CNAME>` обязан быть в режиме **DNS only (серое облако)** (иначе трафик снова пойдёт через Cloudflare и упрётся в Антипаттерн 15), поэтому TLS терминирует сам Gcore edge. Без статуса `Active`, прописанного `Alias: <CDN_ALIAS>`, включённого SSL (Let's Encrypt) и WebSockets в ресурсе Gcore `<CDN_RESOURCE_ID>` Gcore рвёт TLS-рукопожатие.
+- **Правильное рабочее решение:** В Gcore CDN (ресурс `<CDN_RESOURCE_ID>`, `<CDN_ORIGIN_CNAME>`, тариф PAYG free 1 TB/мес): `Status: Active`, `Aliases: <CDN_ALIAS>`, `SSL: Let's Encrypt` включён, `WebSockets` включены, Origin `<EXIT_IP>:443` (HTTPS); в Cloudflare DNS — `CNAME <CDN_ALIAS> → <CDN_ORIGIN_CNAME>` строго **DNS only (серое облако)**.
 
 ---
 

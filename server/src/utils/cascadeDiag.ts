@@ -141,10 +141,19 @@ export function classifySshBannerResult(
   };
 }
 
+export interface WsUpgradeProbeOptions {
+  connectHost?: string;
+  ca?: string | Buffer;
+}
+
 /**
- * Выполняет HTTPS WebSocket Upgrade запрос к публичному шлюзу Cloudflare WS (/izinet-ws).
+ * Выполняет HTTPS WebSocket Upgrade запрос к публичному шлюзу CDN WS (/izinet-ws).
  */
-export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgradeProbeResult> {
+export function probeWsUpgrade(
+  urlStr: string,
+  timeoutMs = 6000,
+  options?: WsUpgradeProbeOptions
+): Promise<WsUpgradeProbeResult> {
   const started = Date.now();
   return new Promise((resolve) => {
     let settled = false;
@@ -162,9 +171,12 @@ export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgr
       return;
     }
 
+    const connectHost = options?.connectHost?.trim() || parsed.hostname;
     const req = https.request(
       {
-        hostname: parsed.hostname,
+        hostname: connectHost,
+        servername: parsed.hostname,
+        ...(options?.ca ? { ca: options.ca } : {}),
         port: parsed.port ? Number(parsed.port) : 443,
         path: `${parsed.pathname}${parsed.search}`,
         method: 'GET',
@@ -220,11 +232,11 @@ export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgr
   });
 }
 
-export function classifyWsUpgradeResult(res: WsUpgradeProbeResult): { status: DiagStatus; detail: string } {
+export function classifyWsUpgradeResult(res: WsUpgradeProbeResult, providerLabel = 'CDN'): { status: DiagStatus; detail: string } {
   if (res.upgraded || res.statusCode === 101) {
     return {
       status: 'ok',
-      detail: 'HTTP 101 Switching Protocols — Cloudflare, Nginx и izinet-ws принимают WebSocket',
+      detail: `HTTP 101 Switching Protocols — ${providerLabel}, Nginx и izinet-ws принимают WebSocket`,
     };
   }
   if (res.error || res.statusCode === 0) {
@@ -236,13 +248,13 @@ export function classifyWsUpgradeResult(res: WsUpgradeProbeResult): { status: Di
   if (res.statusCode === 400) {
     return {
       status: 'warn',
-      detail: 'HTTP 400 — Xray WS ответил, но WebSocket upgrade отклонён (проверьте WebSockets в Cloudflare и Upgrade-заголовки Nginx)',
+      detail: `HTTP 400 — Xray WS ответил, но WebSocket upgrade отклонён (проверьте WebSockets в ${providerLabel} и Upgrade-заголовки Nginx)`,
     };
   }
   if (res.statusCode === 403) {
     return {
       status: 'fail',
-      detail: 'HTTP 403 — запрос заблокирован Cloudflare WAF/правилами безопасности',
+      detail: `HTTP 403 — запрос заблокирован ${providerLabel} WAF/правилами безопасности`,
     };
   }
   if (res.statusCode === 404 || res.statusCode === 200) {
@@ -277,10 +289,10 @@ function parseMaybeObj(value: any): any {
   return {};
 }
 
-export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; detail: string } {
-  const inbound = (inbounds || []).find((i: any) => Number(i?.port) === 2443);
+export function checkExitCascadeInbound(inbounds: any[], targetPort = 2443): { status: DiagStatus; detail: string } {
+  const inbound = (inbounds || []).find((i: any) => Number(i?.port) === targetPort);
   if (!inbound) {
-    return { status: 'warn', detail: 'инбаунд :2443 не найден в 3x-ui' };
+    return { status: 'warn', detail: `инбаунд :${targetPort} не найден в 3x-ui` };
   }
   const ss = parseMaybeObj(inbound.streamSettings);
   const st = parseMaybeObj(inbound.settings);
@@ -294,17 +306,17 @@ export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; 
   if (headerType === 'http') {
     return {
       status: 'fail',
-      detail: 'инбаунд :2443 имеет tcpSettings.header.type=http (несовместимо с Reality+Vision; запустите scripts/fix_exit_2443_header.py)',
+      detail: `инбаунд :${targetPort} имеет tcpSettings.header.type=http (несовместимо с Reality+Vision; запустите scripts/fix_exit_2443_header.py)`,
     };
   }
   if (!enabled) {
-    return { status: 'fail', detail: `инбаунд :2443 выключен (security=${security}, header=${headerType})` };
+    return { status: 'fail', detail: `инбаунд :${targetPort} выключен (security=${security}, header=${headerType})` };
   }
   if (security !== 'reality') {
-    return { status: 'warn', detail: `инбаунд :2443 использует security=${security} вместо reality (header=${headerType})` };
+    return { status: 'warn', detail: `инбаунд :${targetPort} использует security=${security} вместо reality (header=${headerType})` };
   }
   if (activeClients.length === 0) {
-    return { status: 'fail', detail: 'инбаунд :2443 включён, но активных клиентов нет' };
+    return { status: 'fail', detail: `инбаунд :${targetPort} включён, но активных клиентов нет` };
   }
   const clientInfo = relayClient
     ? `relay-cascade (${relayClient.enable === false ? 'выключен' : 'активен'})`
@@ -314,6 +326,112 @@ export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; 
     status,
     detail: `включён, security=reality, header=${headerType}, ${clientInfo}`,
   };
+}
+
+export interface ServerInboundsEntry {
+  server: {
+    id?: string;
+    name?: string;
+    ip?: string;
+    domain?: string;
+    public_host?: string;
+    api_url?: string;
+  };
+  inbounds: any[];
+  loadError?: string;
+}
+
+export interface RelayExitRef {
+  exitHost?: string;
+  exitPort?: number;
+  tunnel?: boolean;
+}
+
+function normalizeHost(raw?: string): string {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s) return '';
+  const withoutProto = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  const hostPort = withoutProto.split('/')[0] || '';
+  if (hostPort.startsWith('[')) {
+    const end = hostPort.indexOf(']');
+    return end >= 0 ? hostPort.slice(1, end) : hostPort;
+  }
+  return hostPort.split(':')[0] || '';
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function serverMatchesHost(server: ServerInboundsEntry['server'], targetHost: string): boolean {
+  if (!targetHost) return false;
+  return [server.ip, server.domain, server.public_host].some(
+    (candidate) => normalizeHost(candidate) === targetHost
+  );
+}
+
+export function selectExitServerEntry(
+  entries: ServerInboundsEntry[],
+  relay: RelayExitRef | null,
+  localHostHint?: string
+): { entry: ServerInboundsEntry | null; reason?: string } {
+  if (!entries || entries.length === 0) {
+    return { entry: null, reason: 'нет активных VPN-серверов' };
+  }
+
+  const exitHost = normalizeHost(relay?.exitHost);
+  if (exitHost && !isLoopbackHost(exitHost)) {
+    const matched = entries.find((e) => serverMatchesHost(e.server, exitHost));
+    if (matched) return { entry: matched };
+    return {
+      entry: null,
+      reason: `настроенный exit-сервер (${relay?.exitHost}) не найден среди активных серверов`,
+    };
+  }
+
+  if (entries.length === 1) {
+    return { entry: entries[0] };
+  }
+
+  const hint = normalizeHost(localHostHint);
+  if (hint) {
+    const matched = entries.find((e) => serverMatchesHost(e.server, hint));
+    if (matched) return { entry: matched };
+  }
+
+  // В таблице vpn_servers адрес панели хранится в server.ip || server.domain (см. xui.service.ts:922).
+  const localCandidates = entries.filter((e) =>
+    [e.server.ip, e.server.domain, e.server.api_url].some((val) => {
+      const s = String(val || '').toLowerCase();
+      return s.includes('x3-ui') || s.includes('127.0.0.1') || s.includes('localhost');
+    })
+  );
+  if (localCandidates.length === 1) {
+    return { entry: localCandidates[0] };
+  }
+
+  return {
+    entry: null,
+    reason: 'несколько активных серверов — невозможно однозначно определить exit-сервер (укажите exitHost в RELAY_CASCADE или PUBLIC_HOST)',
+  };
+}
+
+export function checkExitCascadeInboundForExit(
+  entries: ServerInboundsEntry[],
+  relay: RelayExitRef | null,
+  localHostHint?: string
+): { status: DiagStatus; detail: string } {
+  const { entry, reason } = selectExitServerEntry(entries, relay, localHostHint);
+  if (!entry) {
+    return { status: 'warn', detail: reason || 'exit-сервер не определён' };
+  }
+  const name = entry.server.name || entry.server.ip || entry.server.id || 'exit';
+  if (entry.loadError) {
+    return { status: 'fail', detail: `exit «${name}»: не удалось прочитать инбаунды (${entry.loadError})` };
+  }
+  const targetPort = relay?.exitPort && relay.exitPort !== 443 ? relay.exitPort : 2443;
+  const res = checkExitCascadeInbound(entry.inbounds, targetPort);
+  return { status: res.status, detail: `exit «${name}»: ${res.detail}` };
 }
 
 export function parseHostCascadeSnapshot(raw: string): HostCascadeSnapshot {

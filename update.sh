@@ -213,22 +213,74 @@ if (( ! DRY_RUN )); then
     bash deploy/relay-tunnel/install.sh || warn "Relay tunnel не установлен; проверьте deploy/relay-tunnel/README.md"
   fi
 
-  # Geo-routing на relay: RU → direct (Москва), остальное → cascade-exit (Амстердам).
-  if [[ -f scripts/apply_relay_geo_routing.py ]]; then
-    RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
-    log "Применяю geo-routing на relay ${RELAY_HOST}..."
-    ssh -p 48390 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
-      "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_geo_routing.py \
-      || warn "Geo-routing на relay не применён (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
+  # SEC-SANITIZE-001: Разрешаем адрес relay из env / .env / Supabase RELAY_CASCADE без хардкода IP в репо.
+  RESOLVED_RELAY_HOST="${RELAY_HOST:-}"
+  RESOLVED_RELAY_PORT="${RELAY_SSH_PORT:-48390}"
+  if [[ -z "$RESOLVED_RELAY_HOST" ]]; then
+    RELAY_LOOKUP="$(python3 - <<'PY' 2>/dev/null || true
+import json, os, urllib.parse, urllib.request
+env = {}
+if os.path.exists('.env'):
+    with open('.env', encoding='utf-8') as f:
+        for line in f:
+            s = line.strip()
+            if s and not s.startswith('#') and '=' in s:
+                k, v = s.split('=', 1)
+                env[k.strip()] = v.strip().strip('"').strip("'")
+host = (env.get('RELAY_HOST') or '').strip()
+port = (env.get('RELAY_SSH_PORT') or '').strip()
+if not host:
+    base = (env.get('VITE_SUPABASE_URL') or '').rstrip('/')
+    key = env.get('SUPABASE_SERVICE_ROLE_KEY') or env.get('VITE_SUPABASE_ANON_KEY') or ''
+    skey = urllib.parse.quote(env.get('RELAY_SETTINGS_KEY') or 'RELAY_CASCADE', safe='')
+    if base and key:
+        req = urllib.request.Request(
+            f'{base}/rest/v1/settings?select=value&key=eq.{skey}',
+            headers={'apikey': key, 'Authorization': f'Bearer {key}'},
+        )
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            rows = json.loads(resp.read().decode())
+        if rows and rows[0].get('value'):
+            val = json.loads(rows[0]['value']) if isinstance(rows[0]['value'], str) else rows[0]['value']
+            host = str((val or {}).get('ip') or '').strip()
+            if not port and (val or {}).get('port'):
+                port = str(val['port']).strip()
+if host:
+    print(f'{host} {port or 48390}')
+PY
+    )"
+    if [[ -n "$RELAY_LOOKUP" ]]; then
+      read -r RESOLVED_RELAY_HOST RESOLVED_RELAY_PORT <<< "$RELAY_LOOKUP"
+      RESOLVED_RELAY_PORT="${RESOLVED_RELAY_PORT:-48390}"
+    fi
   fi
 
-  # Multi-protocol relay: gRPC/XHTTP/WS inbounds + haproxy SNI routes.
-  if [[ -f scripts/apply_relay_multiprotocol.py ]]; then
-    RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
-    log "Настраиваю multi-protocol relay ${RELAY_HOST}..."
-    ssh -p 48390 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
-      "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_multiprotocol.py \
-      || warn "Multi-protocol relay не настроен (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
+  if [[ -n "$RESOLVED_RELAY_HOST" ]]; then
+    # Geo-routing на relay: RU → direct (Москва), остальное → cascade-exit (Амстердам).
+    if [[ -f scripts/apply_relay_geo_routing.py ]]; then
+      log "Применяю geo-routing на relay ${RESOLVED_RELAY_HOST}..."
+      ssh -p "$RESOLVED_RELAY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+        "root@${RESOLVED_RELAY_HOST}" "python3 -" < scripts/apply_relay_geo_routing.py \
+        || warn "Geo-routing на relay не применён (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
+    fi
+
+    # Multi-protocol relay: gRPC/XHTTP/WS inbounds + haproxy SNI routes.
+    if [[ -f scripts/apply_relay_multiprotocol.py ]]; then
+      log "Настраиваю multi-protocol relay ${RESOLVED_RELAY_HOST}..."
+      ssh -p "$RESOLVED_RELAY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+        "root@${RESOLVED_RELAY_HOST}" "python3 -" < scripts/apply_relay_multiprotocol.py \
+        || warn "Multi-protocol relay не настроен (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
+    fi
+
+    # Cascade outbound: CDN WS-TLS (идемпотентно, с проверкой >=64KB и автооткатом).
+    if [[ -f scripts/apply_relay_cf_cascade.py ]]; then
+      log "Проверяю/обновляю cascade-exit на relay ${RESOLVED_RELAY_HOST}..."
+      ssh -p "$RESOLVED_RELAY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+        "root@${RESOLVED_RELAY_HOST}" "python3 -" < scripts/apply_relay_cf_cascade.py \
+        || warn "cascade-exit на relay не обновлён по SSH (канал Exit→Relay заблокирован); при необходимости выполните команду для Relay из админки"
+    fi
+  else
+    warn "RELAY_HOST не задан (ни в .env, ни в Supabase RELAY_CASCADE); SSH-хуки на relay пропущены"
   fi
 
   # WS Fallback: проверка активности службы Xray WS

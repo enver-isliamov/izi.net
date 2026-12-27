@@ -9,12 +9,13 @@ import { getXuiForServer } from '../services/xui.service';
 import { AwgService } from '../services/awg.service';
 import { getRelaySettings, isRelayLinkUsable } from '../utils/relay';
 import {
-  checkExitCascadeInbound,
+  checkExitCascadeInboundForExit,
   classifySshBannerResult,
   classifyWsUpgradeResult,
   probeSshBanner,
   probeWsUpgrade,
   readHostCascadeSnapshot,
+  type ServerInboundsEntry,
 } from '../utils/cascadeDiag';
 
 const router = Router();
@@ -86,7 +87,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
     publishedPorts.length ? publishedPorts.join(', ') : 'не удалось определить (docker CLI недоступен)');
 
   // 4. По каждому активному серверу
-  const allInbounds: any[] = [];
+  const serverInbounds: ServerInboundsEntry[] = [];
   for (const server of (servers || []).filter((s: any) => s.is_active)) {
     const label = `«${server.name}»`;
 
@@ -103,6 +104,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
       push('Панель', `panel-${server.id}`, `Панель ${label} доступна`, ok ? 'ok' : 'fail',
         ok ? 'ответ получен' : 'нет ответа', Date.now() - tPanel);
     } catch (e: any) {
+      serverInbounds.push({ server, inbounds: [], loadError: e.message });
       push('Панель', `panel-${server.id}`, `Панель ${label} доступна`, 'fail', e.message, Date.now() - tPanel);
       continue;
     }
@@ -112,7 +114,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
     try {
       const t = Date.now();
       inbounds = (await instance.getInbounds()) || [];
-      allInbounds.push(...inbounds);
+      serverInbounds.push({ server, inbounds });
       const enabled = inbounds.filter((i: any) => i.enable);
       push('Инбаунды', `inbounds-${server.id}`, `Инбаунды ${label}`, enabled.length ? 'ok' : 'fail',
         `всего ${inbounds.length}, включено ${enabled.length}: ${enabled.map((i: any) => i.port).join(', ')}`,
@@ -148,6 +150,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
       push('Клиенты', `clients-${server.id}`, `Клиенты в инбаундах ${label}`, anyClients ? 'ok' : 'warn',
         counts.join(', '));
     } catch (e: any) {
+      serverInbounds.push({ server, inbounds: [], loadError: e.message });
       push('Инбаунды', `inbounds-${server.id}`, `Инбаунды ${label}`, 'fail', e.message);
     }
 
@@ -292,18 +295,75 @@ router.get('/tests', adminOnly, async (_req, res) => {
         usable ? 'ok' : 'warn', details);
     }
 
-    const exitCheck = checkExitCascadeInbound(allInbounds);
+    const exitCheck = checkExitCascadeInboundForExit(serverInbounds, relay, process.env.PUBLIC_HOST);
     push('Каскад и Relay', 'exit-inbound-2443', 'Exit inbound :2443 (header.type и клиент)',
       exitCheck.status, exitCheck.detail);
 
-    const wsUrl = process.env.CASCADE_WS_URL || 'https://izinet.online/izinet-ws';
-    const [wsRes, sshRes, snapshot] = await Promise.all([
+    // SEC-SANITIZE-001: Никаких боевых CDN-алиасов и Anycast IP в публичном репо.
+    let cdnCfg: { wsUrl?: string; connectHost?: string } = {};
+    try {
+      const { data: cdnRow } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'CASCADE_CDN_CONFIG')
+        .maybeSingle();
+      if (cdnRow?.value) {
+        if (typeof cdnRow.value === 'string') {
+          const trimmed = cdnRow.value.trim();
+          if (trimmed.startsWith('{')) {
+            const parsed = JSON.parse(trimmed);
+            cdnCfg = {
+              wsUrl: typeof parsed?.wsUrl === 'string' ? parsed.wsUrl.trim() : undefined,
+              connectHost: typeof parsed?.connectHost === 'string' ? parsed.connectHost.trim() : undefined,
+            };
+          } else if (/^https?:\/\//i.test(trimmed)) {
+            cdnCfg = { wsUrl: trimmed };
+          }
+        } else if (typeof cdnRow.value === 'object') {
+          const parsed = cdnRow.value as { wsUrl?: unknown; connectHost?: unknown };
+          cdnCfg = {
+            wsUrl: typeof parsed?.wsUrl === 'string' ? parsed.wsUrl.trim() : undefined,
+            connectHost: typeof parsed?.connectHost === 'string' ? parsed.connectHost.trim() : undefined,
+          };
+        }
+      }
+    } catch {
+      // Настройка опциональная: при сбое чтения остаёмся на env / RELAY_CASCADE.
+    }
+
+    const gcoreWsUrl = (
+      process.env.CASCADE_GCORE_WS_URL ||
+      cdnCfg.wsUrl ||
+      relay?.cdnWsUrl ||
+      ''
+    ).trim();
+    const gcoreConnectHost = (
+      process.env.CASCADE_GCORE_CONNECT_HOST !== undefined
+        ? process.env.CASCADE_GCORE_CONNECT_HOST
+        : (cdnCfg.connectHost || relay?.cdnConnectHost || '')
+    ).trim();
+    const publicBase = (process.env.PUBLIC_URL || 'https://izinet.online').replace(/\/$/, '');
+    const wsUrl = (process.env.CASCADE_WS_URL || `${publicBase}/izinet-ws`).trim();
+
+    const [gcoreRes, wsRes, sshRes, snapshot] = await Promise.all([
+      gcoreWsUrl
+        ? probeWsUpgrade(gcoreWsUrl, 6000, gcoreConnectHost ? { connectHost: gcoreConnectHost } : undefined)
+        : Promise.resolve(null),
       probeWsUpgrade(wsUrl, 6000),
       relay?.ip ? probeSshBanner(relay.ip, relay.port || 48390, 4000) : Promise.resolve(null),
       Promise.resolve().then(() => readHostCascadeSnapshot()),
     ]);
 
-    const wsCls = classifyWsUpgradeResult(wsRes);
+    if (gcoreRes && gcoreWsUrl) {
+      const gcoreCls = classifyWsUpgradeResult(gcoreRes, 'Gcore CDN');
+      push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
+        gcoreCls.status, `${gcoreWsUrl}${gcoreConnectHost ? ` (${gcoreConnectHost})` : ''} → ${gcoreCls.detail}`, gcoreRes.ms);
+    } else {
+      push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
+        'warn', 'CDN WS-шлюз не настроен для автопроверки (укажите CASCADE_CDN_CONFIG в Supabase settings или CASCADE_GCORE_WS_URL / CASCADE_GCORE_CONNECT_HOST в .env)');
+    }
+
+    const wsCls = classifyWsUpgradeResult(wsRes, 'Cloudflare');
     push('Каскад и Relay', 'cascade-ws-public', 'Cloudflare WS-шлюз (/izinet-ws)',
       wsCls.status, `${wsUrl} → ${wsCls.detail}`, wsRes.ms);
 
@@ -330,7 +390,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         `izinet-ws=${snapshot.wsService}, port8080=${snapshot.wsPort8080 ? 'open' : 'closed'}, nginx=${snapshot.nginxService}, location /izinet-ws=${snapshot.nginxWsLocation ? 'yes' : 'no'}, ${wsCfgInfo}`
       );
 
-      const wsPublicOk = wsRes.upgraded || wsRes.statusCode === 101;
+      const wsPublicOk = Boolean(gcoreRes?.upgraded || gcoreRes?.statusCode === 101 || wsRes.upgraded || wsRes.statusCode === 101);
       let tunnelSyncStatus: TestStatus = 'ok';
       if (snapshot.syncTimer !== 'active') {
         tunnelSyncStatus = 'warn';
@@ -339,7 +399,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         tunnelSyncStatus = !wsPublicOk && relay?.tunnel ? 'fail' : 'warn';
       }
       const tunnelNote = snapshot.tunnelService !== 'active' && wsPublicOk
-        ? ' (Cloudflare WS работает, SSH-туннель — резерв)'
+        ? ' (CDN WS каскад работает, SSH-туннель — резерв)'
         : '';
       push(
         'Каскад и Relay',

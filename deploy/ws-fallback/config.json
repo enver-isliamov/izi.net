@@ -7,7 +7,7 @@
       "protocol": "vless",
       "settings": {
         "clients": [
-          { "id": "4a668db8-1558-4d46-9ff5-99487dc6632b", "flow": "" }
+          { "id": "<WS_UUID>", "flow": "" }
         ],
         "decryption": "none"
       },

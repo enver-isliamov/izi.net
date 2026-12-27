@@ -424,7 +424,7 @@ export default function AdminMaintenance() {
               Обновление московского Relay (ручной fallback, если SSH с Exit заблокирован)
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Кнопка «Обновить всё из GitHub» обновляет Exit и пытается применить скрипты на московский Relay по SSH автоматически. Если прямой канал Exit→Relay блокируется ТСПУ, выполните на Relay (<span className="font-mono text-zinc-300">104.143.201.3</span>) команду вручную:
+              Кнопка «Обновить всё из GitHub» обновляет Exit и пытается применить скрипты на московский Relay по SSH автоматически. Команда ниже работает без флагов: идемпотентно проверяет (≥64 КБ) текущий CDN WS-каскад на Relay без перезапуска Xray, а при первичной настройке или смене узла читает параметры из <span className="font-mono text-zinc-300">/etc/izinet/cascade.env</span> или флагов <span className="font-mono text-zinc-300">--host</span>/<span className="font-mono text-zinc-300">--sni</span>/<span className="font-mono text-zinc-300">--uuid</span>. Выполните на Relay, если прямой SSH Exit→Relay заблокирован:
             </p>
           </div>
           <div className="bg-black/50 border border-amber-500/20 rounded-xl p-3 font-mono text-[11px] text-amber-200 overflow-x-auto whitespace-pre flex items-center justify-between">
