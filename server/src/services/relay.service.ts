@@ -194,7 +194,8 @@ export function buildRelayConfig(p: {
           security: 'tls',
           tlsSettings: {
             serverName: p.upstream.sni,
-            fingerprint: 'chrome',
+            // FIX-RELAY-CASCADE-003: для Cloudflare WS нужен firefox (Антипаттерн №14).
+            fingerprint: 'firefox',
             alpn: ['http/1.1'],
           },
           wsSettings: {

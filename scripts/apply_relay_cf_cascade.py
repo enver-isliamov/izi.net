@@ -53,8 +53,8 @@ def parse_args():
     parser.add_argument("--uuid", default=os.environ.get("CASCADE_WS_UUID", DEFAULT_UUID))
     parser.add_argument(
         "--fingerprint",
-        default=os.environ.get("CASCADE_WS_FINGERPRINT", "chrome"),
-        help="uTLS fingerprint (chrome, firefox, safari, ios, edge, none)",
+        default=os.environ.get("CASCADE_WS_FINGERPRINT", "firefox"),
+        help="uTLS fingerprint (firefox, chrome, safari, ios, edge, none)",
     )
     parser.add_argument(
         "--direct-ip",
@@ -88,7 +88,7 @@ def validate_args(args) -> tuple[str, str, str, str, int, str, int, str, str]:
     ws_host = (args.ws_host or "").strip() or sni
     ws_path = (args.path or "").strip()
     uuid = (args.uuid or "").strip()
-    fingerprint = (getattr(args, "fingerprint", "chrome") or "").strip().lower()
+    fingerprint = (getattr(args, "fingerprint", "firefox") or "").strip().lower()
     direct_ip = (getattr(args, "direct_ip", "") or "").strip()
 
     if not host or any(ch.isspace() for ch in host):
@@ -122,10 +122,12 @@ def build_cf_ws_outbound(
     sni: str,
     ws_host: str,
     ws_path: str,
-    fingerprint: str = "chrome",
+    fingerprint: str = "firefox",
 ) -> dict:
     # RELAY-CASCADE-002: Без flow (Vision запрещён для WS) и без allowInsecure (убран в Xray 26.11+,
     # Cloudflare отдаёт валидный сертификат).
+    # FIX-RELAY-CASCADE-003: firefox проходит ТСПУ к Cloudflare WS с московского relay, тогда как
+    # chrome/native Go TLS (PQ X25519MLKEM768) зависают по таймауту (Антипаттерн №14).
     tls_settings: dict = {
         "serverName": sni,
         "alpn": ["http/1.1"],

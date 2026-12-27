@@ -9,12 +9,13 @@ import { getXuiForServer } from '../services/xui.service';
 import { AwgService } from '../services/awg.service';
 import { getRelaySettings, isRelayLinkUsable } from '../utils/relay';
 import {
-  checkExitCascadeInbound,
+  checkExitCascadeInboundForExit,
   classifySshBannerResult,
   classifyWsUpgradeResult,
   probeSshBanner,
   probeWsUpgrade,
   readHostCascadeSnapshot,
+  type ServerInboundsEntry,
 } from '../utils/cascadeDiag';
 
 const router = Router();
@@ -86,7 +87,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
     publishedPorts.length ? publishedPorts.join(', ') : 'не удалось определить (docker CLI недоступен)');
 
   // 4. По каждому активному серверу
-  const allInbounds: any[] = [];
+  const serverInbounds: ServerInboundsEntry[] = [];
   for (const server of (servers || []).filter((s: any) => s.is_active)) {
     const label = `«${server.name}»`;
 
@@ -103,6 +104,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
       push('Панель', `panel-${server.id}`, `Панель ${label} доступна`, ok ? 'ok' : 'fail',
         ok ? 'ответ получен' : 'нет ответа', Date.now() - tPanel);
     } catch (e: any) {
+      serverInbounds.push({ server, inbounds: [], loadError: e.message });
       push('Панель', `panel-${server.id}`, `Панель ${label} доступна`, 'fail', e.message, Date.now() - tPanel);
       continue;
     }
@@ -112,7 +114,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
     try {
       const t = Date.now();
       inbounds = (await instance.getInbounds()) || [];
-      allInbounds.push(...inbounds);
+      serverInbounds.push({ server, inbounds });
       const enabled = inbounds.filter((i: any) => i.enable);
       push('Инбаунды', `inbounds-${server.id}`, `Инбаунды ${label}`, enabled.length ? 'ok' : 'fail',
         `всего ${inbounds.length}, включено ${enabled.length}: ${enabled.map((i: any) => i.port).join(', ')}`,
@@ -148,6 +150,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
       push('Клиенты', `clients-${server.id}`, `Клиенты в инбаундах ${label}`, anyClients ? 'ok' : 'warn',
         counts.join(', '));
     } catch (e: any) {
+      serverInbounds.push({ server, inbounds: [], loadError: e.message });
       push('Инбаунды', `inbounds-${server.id}`, `Инбаунды ${label}`, 'fail', e.message);
     }
 
@@ -292,7 +295,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         usable ? 'ok' : 'warn', details);
     }
 
-    const exitCheck = checkExitCascadeInbound(allInbounds);
+    const exitCheck = checkExitCascadeInboundForExit(serverInbounds, relay, process.env.PUBLIC_HOST);
     push('Каскад и Relay', 'exit-inbound-2443', 'Exit inbound :2443 (header.type и клиент)',
       exitCheck.status, exitCheck.detail);
 

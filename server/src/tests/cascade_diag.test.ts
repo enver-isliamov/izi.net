@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import net from 'node:net';
 import {
   checkExitCascadeInbound,
+  checkExitCascadeInboundForExit,
   classifySshBannerResult,
   classifyWsUpgradeResult,
   parseHostCascadeSnapshot,
@@ -140,4 +141,72 @@ test('parseHostCascadeSnapshot: разбирает срез служб и усе
   assert.equal(snap.syncTimer, 'active');
   assert.equal(snap.syncLast, '2026-12-27 sync ok');
   assert.ok(!JSON.stringify(snap).includes('full-secret-uuid'));
+});
+
+test('checkExitCascadeInboundForExit: выбирает только настроенный exitHost среди нескольких серверов', () => {
+  const healthyOther = {
+    server: { id: 'de1', name: 'Germany', ip: '198.51.100.10', api_url: 'https://de.example.com:2053' },
+    inbounds: [
+      {
+        port: 2443,
+        enable: true,
+        streamSettings: { security: 'reality', tcpSettings: { header: { type: 'none' } } },
+        settings: { clients: [{ email: 'relay-cascade', enable: true }] },
+      },
+    ],
+  };
+  const brokenExit = {
+    server: { id: 'nl1', name: 'Amsterdam', ip: '89.125.17.44', domain: 'vpn.izinet.online', api_url: 'http://x3-ui:2053' },
+    inbounds: [
+      {
+        port: 2443,
+        enable: true,
+        streamSettings: { security: 'reality', tcpSettings: { header: { type: 'http' } } },
+        settings: { clients: [{ email: 'relay-cascade', enable: true }] },
+      },
+    ],
+  };
+
+  const res = checkExitCascadeInboundForExit([healthyOther, brokenExit], { exitHost: '89.125.17.44', exitPort: 2443 });
+  assert.equal(res.status, 'fail');
+  assert.ok(res.detail.includes('Amsterdam'));
+  assert.ok(res.detail.includes('fix_exit_2443_header.py'));
+
+  const missing = checkExitCascadeInboundForExit([healthyOther, brokenExit], { exitHost: '203.0.113.55', exitPort: 2443 });
+  assert.equal(missing.status, 'warn');
+  assert.ok(missing.detail.includes('203.0.113.55'));
+
+  const loopbackHint = checkExitCascadeInboundForExit(
+    [healthyOther, brokenExit],
+    { exitHost: '127.0.0.1', exitPort: 2443, tunnel: true },
+    '89.125.17.44'
+  );
+  assert.equal(loopbackHint.status, 'fail');
+  assert.ok(loopbackHint.detail.includes('Amsterdam'));
+
+  const loopbackLocal = checkExitCascadeInboundForExit(
+    [healthyOther, brokenExit],
+    { exitHost: '127.0.0.1', exitPort: 2443, tunnel: true }
+  );
+  assert.equal(loopbackLocal.status, 'fail');
+  assert.ok(loopbackLocal.detail.includes('Amsterdam'));
+
+  const secondRemote = {
+    server: { id: 'fi1', name: 'Finland', ip: '198.51.100.20', api_url: 'https://fi.example.com:2053' },
+    inbounds: healthyOther.inbounds,
+  };
+  const ambiguous = checkExitCascadeInboundForExit(
+    [healthyOther, secondRemote],
+    { exitHost: '127.0.0.1', exitPort: 2443, tunnel: true }
+  );
+  assert.equal(ambiguous.status, 'warn');
+  assert.ok(ambiguous.detail.includes('невозможно однозначно определить'));
+
+  const loadErr = checkExitCascadeInboundForExit(
+    [healthyOther, { server: brokenExit.server, inbounds: [], loadError: 'ECONNREFUSED' }],
+    { exitHost: '89.125.17.44', exitPort: 2443 }
+  );
+  assert.equal(loadErr.status, 'fail');
+  assert.ok(loadErr.detail.includes('Amsterdam'));
+  assert.ok(loadErr.detail.includes('ECONNREFUSED'));
 });
