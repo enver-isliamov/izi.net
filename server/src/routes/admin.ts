@@ -504,7 +504,8 @@ router.post('/relay/provision', adminOnly, async (req: any, res) => {
       }
 
       // Если админ выбрал exit-сервер и inbound — сверяем форму с фактическим конфигом.
-      if (exitServerId) {
+      // Для ws-tls upstream идёт на izinet-ws.service через Cloudflare, а не на Reality inbound 3x-ui.
+      if (exitServerId && upstream.transport !== 'ws-tls') {
         try {
           const actual = await readExitInbound(String(exitServerId), exitInboundId ? Number(exitInboundId) : undefined);
           const expectedFlow = actual.flow || '';
