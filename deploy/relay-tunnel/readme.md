@@ -24,7 +24,7 @@ sudo bash deploy/relay-tunnel/install.sh
 ```bash
 systemctl status izinet-relay-tunnel.service
 journalctl -u izinet-relay-tunnel.service -n 30 --no-pager
-ssh -p 48390 root@104.143.201.3 "ss -ltnp | grep 2443"
+ssh -p 48390 root@<RELAY_IP> "ss -ltnp | grep 2443"
 ```
 
 На relay должен быть `LISTEN 127.0.0.1:2443` от `sshd`.

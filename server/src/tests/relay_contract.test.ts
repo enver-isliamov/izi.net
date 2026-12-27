@@ -95,13 +95,15 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   assert.ok(service.includes('BatchMode=yes'), 'tunnel service без BatchMode=yes');
 });
 
-test('relay cf-ws script: валидация, Gcore Anycast WS, автооткат и fail-closed baseline', () => {
+test('relay cf-ws script: валидация, без хардкода боевых значений, автооткат и fail-closed baseline', () => {
   const file = 'scripts/apply_relay_cf_cascade.py';
   assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
   const script = read(file);
   assert.ok(script.includes('xray run -test'), 'нет xray run -test перед применением');
-  assert.ok(script.includes('92.223.84.84'), 'дефолтный host должен быть Gcore Anycast 92.223.84.84');
-  assert.ok(script.includes('cdn.izinet.online'), 'дефолтный SNI/Host должен быть cdn.izinet.online');
+  assert.ok(script.includes('DEFAULT_HOST = ""'), 'DEFAULT_HOST не должен быть захардкожен в публичном репо');
+  assert.ok(script.includes('DEFAULT_UUID = ""'), 'DEFAULT_UUID не должен быть захардкожен в публичном репо');
+  assert.ok(script.includes('CASCADE_ENV_FILE'), 'нет поддержки CASCADE_ENV_FILE');
+  assert.ok(script.includes('extract_ws_tls_defaults'), 'нет наследования живого ws+tls cascade-exit');
   assert.ok(script.includes('/izinet-ws'), 'нет пути /izinet-ws');
   assert.ok(script.includes('shutil.copy2(backup_path, config_path)'), 'нет отката из бэкапа');
   assert.ok(!script.includes('subprocess.run(["systemctl", "restart", "xray"], check=True)'), 'systemctl restart не должен падать по check=True до rollback()');
@@ -110,18 +112,58 @@ test('relay cf-ws script: валидация, Gcore Anycast WS, автоотка
   assert.ok(script.includes('min_probe_bytes'), 'нет проверки объёма ≥64KB против 16КБ-лимита ТСПУ');
 });
 
-test('adminTests, update.sh и sync_relay_clients.py: Gcore WS, каскад-хук и BatchMode=yes', () => {
+test('adminTests, update.sh и sync_relay_clients.py: CASCADE_CDN_CONFIG, каскад-хук и BatchMode=yes', () => {
   const adminTests = read('server/src/routes/adminTests.ts');
   assert.ok(adminTests.includes('Каскад и Relay'), 'нет группы «Каскад и Relay» в adminTests.ts');
   assert.ok(adminTests.includes('cascade-ws-gcore'), 'нет проверки Gcore CDN WS-шлюза cascade-ws-gcore в adminTests.ts');
+  assert.ok(adminTests.includes('CASCADE_CDN_CONFIG'), 'adminTests.ts должен читать CASCADE_CDN_CONFIG из Supabase');
   assert.ok(adminTests.includes('probeWsUpgrade'), 'нет проверки CDN WS upgrade в adminTests.ts');
   assert.ok(adminTests.includes('probeSshBanner'), 'нет проверки SSH-баннера Exit→Relay в adminTests.ts');
   assert.ok(adminTests.includes('checkExitCascadeInboundForExit'), 'проверка exit inbound :2443 должна быть привязана к настроенному exit-серверу');
   const update = read('update.sh');
   assert.ok(update.includes('BatchMode=yes'), 'в update.sh нет -o BatchMode=yes для SSH на relay');
   assert.ok(update.includes('apply_relay_cf_cascade.py'), 'update.sh не запускает apply_relay_cf_cascade.py на relay');
+  assert.ok(update.includes('RESOLVED_RELAY_HOST'), 'update.sh должен резолвить RELAY_HOST динамически');
   const sync = read('scripts/sync_relay_clients.py');
   assert.ok(sync.includes("'BatchMode=yes'"), 'в sync_relay_clients.py нет BatchMode=yes для SSH на relay');
+  assert.ok(!sync.includes('DEFAULT_RELAY_HOST'), 'sync_relay_clients.py не должен хардкодить IP relay');
+});
+
+test('public repo hygiene: нет боевых UUID, VM ID, CDN CNAME и алиасов обхода в каскадных файлах и доках', () => {
+  const uuidRe = /[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/i;
+  for (const file of [
+    'scripts/apply_relay_cf_cascade.py',
+    'deploy/ws-fallback/config.json',
+    'server/src/routes/config.ts',
+  ]) {
+    assert.ok(!uuidRe.test(read(file)), `в ${file} найден захардкоженный UUID`);
+  }
+
+  const forbiddenRes = [
+    /gcorecdn\.com/i,
+    /\bVM-\d{5,}\b/,
+    /\bcdn\.izinet\.online\b/i,
+  ];
+  for (const file of [
+    'AGENTS.md',
+    'CLAUDE.md',
+    'GEMINI.md',
+    'docs/WORKING-CASCADE.md',
+    'docs/ANTI_PATTERNS.md',
+    'scripts/apply_relay_cf_cascade.py',
+    'scripts/sync_relay_clients.py',
+    'scripts/inbound_healthcheck.sh',
+    'server/src/routes/adminTests.ts',
+    'src/pages/Admin/Maintenance.tsx',
+    'update.sh',
+    'deploy/relay-tunnel/izinet-relay-tunnel.service',
+    'deploy/relay-tunnel/install.sh',
+  ]) {
+    const content = read(file);
+    for (const re of forbiddenRes) {
+      assert.ok(!re.test(content), `в ${file} найдено запрещённое значение (${re})`);
+    }
+  }
 });
 
 test('geo-routing: RU direct на relay и hook в update.sh', () => {

@@ -21,7 +21,6 @@ import urllib.request
 
 RELAY_PORT = '48390'          # публичный SSH-порт relay (NAT → 22)
 RELAY_USER = 'root'
-DEFAULT_RELAY_HOST = '104.143.201.3'
 ENV_FILE = '/opt/izinet/.env'
 XUI_DB = '/opt/izinet/xui-db/x-ui.db'
 LOCK_FILE = '/var/lock/izinet-relay-sync.lock'
@@ -176,10 +175,15 @@ REMOTE_PY = (
 def sync_to_relay():
     env = get_env()
     relay_cfg = get_relay_settings(env)
-    relay_host = (relay_cfg or {}).get('ip') or DEFAULT_RELAY_HOST
 
     if relay_cfg is None:
         log('sync.relay.abort', level='error', reason='RELAY_CASCADE missing; relay not touched')
+        return 1
+
+    relay_host = (relay_cfg.get('ip') or '').strip()
+    relay_port = str(relay_cfg.get('port') or os.environ.get('RELAY_SSH_PORT') or RELAY_PORT).strip()
+    if not relay_host:
+        log('sync.relay.abort', level='error', reason='RELAY_CASCADE.ip missing; relay not touched')
         return 1
 
     clients = get_all_clients(env, relay_cfg)
@@ -189,7 +193,7 @@ def sync_to_relay():
 
     ssh_cmd = [
         'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=10',
-        '-p', RELAY_PORT, f'{RELAY_USER}@{relay_host}', f'python3 -c "{REMOTE_PY}"',
+        '-p', relay_port, f'{RELAY_USER}@{relay_host}', f'python3 -c "{REMOTE_PY}"',
     ]
     proc = subprocess.Popen(
         ssh_cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,

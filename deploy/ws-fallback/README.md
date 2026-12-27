@@ -1,6 +1,6 @@
 # IZINET VLESS WebSocket Fallback
 
-Резервный VLESS WebSocket канал для клиентов, чьи провайдеры в РФ блокируют прямой IP сервера (`89.125.17.44`).
+Резервный VLESS WebSocket канал для клиентов, чьи провайдеры в РФ блокируют прямой IP сервера (`<EXIT_IP>`).
 
 ## Архитектура
 1. Клиент подключается к `izinet.online:443` (Cloudflare CDN с включенным Orange Cloud).

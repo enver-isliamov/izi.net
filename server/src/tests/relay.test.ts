@@ -9,7 +9,7 @@ const privateKey = Buffer.alloc(32, 7).toString('base64url');
 const relayUuid = 'ec848ba3-1111-4222-8333-444455556666';
 const shortId = 'aabbccddeeff0011';
 const upstream = {
-  host: '89.125.17.44',
+  host: '203.0.113.20',
   port: 2443,
   uuid: '7e5e680d-c3fa-48d9-8e4e-1f2514ed3fb2',
   publicKey: 'Vd15GFt7w5wg0xESWVNO6rxlJqj8nKPGx_FGvC1yDAM',
@@ -88,12 +88,12 @@ test('validateUpstream: отклоняет shell-инъекции и мусор'
 
 test('validateUpstream: tunnel допускает только 127.0.0.1', () => {
   assert.deepEqual(validateUpstream({ ...upstream, host: '127.0.0.1', port: 2443, tunnel: true }), []);
-  const errors = validateUpstream({ ...upstream, host: '89.125.17.44', tunnel: true });
+  const errors = validateUpstream({ ...upstream, host: '203.0.113.20', tunnel: true });
   assert.ok(errors.some((item) => item.includes('127.0.0.1')));
 });
 
 test('isValidHost / isValidPort: границы', () => {
-  assert.equal(isValidHost('89.125.17.44'), true);
+  assert.equal(isValidHost('203.0.113.20'), true);
   assert.equal(isValidHost('dl.google.com'), true);
   assert.equal(isValidHost('999.1.1.1'), false);
   assert.equal(isValidHost('bad host'), false);
@@ -122,7 +122,7 @@ test('parseX25519: форматы xray x25519', () => {
 
 test('buildRelayLink: параметры и usable-флаг', () => {
   const settings: RelaySettings = {
-    ip: '104.143.201.3', port: 48390, sni: 'dl.google.com',
+    ip: '198.51.100.10', port: 48390, sni: 'dl.google.com',
     publicKey: upstream.publicKey, shortId: upstream.shortId, uuid: relayUuid,
     cascade: true,
   };
@@ -156,7 +156,7 @@ test('buildRelayLink: параметры и usable-флаг', () => {
 test('mapExitInbound: паспорт exit с отсутствующим publicKey выводит pbk из privateKey', () => {
   const rawPrivate = Buffer.from('77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a', 'hex');
   const expectedPublic = deriveX25519PublicKey(rawPrivate.toString('base64url'));
-  const server = { id: 'exit-1', name: 'Amsterdam', ip: '89.125.17.44', public_host: '89.125.17.44' };
+  const server = { id: 'exit-1', name: 'Amsterdam', ip: '203.0.113.20', public_host: '203.0.113.20' };
   const inbound = {
     id: 41,
     port: 2443,
@@ -186,7 +186,7 @@ test('mapExitInbound: паспорт exit с отсутствующим publicKe
   assert.equal(info.flow, 'xtls-rprx-vision');
   assert.equal(info.sni, 'dl.google.com');
   assert.equal(info.shortId, '5cb64dcd6d60c1');
-  assert.equal(info.host, '89.125.17.44');
+  assert.equal(info.host, '203.0.113.20');
   assert.equal(info.port, 2443);
   assert.equal(info.clients.length, 3);
   assert.equal(info.headerType, 'none');
@@ -195,7 +195,7 @@ test('mapExitInbound: паспорт exit с отсутствующим publicKe
 });
 
 test('mapExitInbound: HTTP header на 2443 даёт предупреждение', () => {
-  const server = { id: 'exit-1', name: 'Amsterdam', ip: '89.125.17.44', public_host: '89.125.17.44' };
+  const server = { id: 'exit-1', name: 'Amsterdam', ip: '203.0.113.20', public_host: '203.0.113.20' };
   const inbound = {
     id: 41,
     port: 2443,
@@ -216,7 +216,7 @@ test('buildRelayConfig: ws-tls outbound без flow и allowInsecure с сохр
   const wsUpstream = {
     host: 'izinet.online',
     port: 443,
-    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    uuid: '11111111-1111-4111-8111-111111111111',
     transport: 'ws-tls' as const,
     sni: 'izinet.online',
     wsPath: '/izinet-ws',
@@ -247,7 +247,7 @@ test('validateUpstream: ws-tls без publicKey/shortId и валидация ws
   assert.deepEqual(validateUpstream({
     host: 'izinet.online',
     port: 443,
-    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    uuid: '11111111-1111-4111-8111-111111111111',
     transport: 'ws-tls',
     sni: 'izinet.online',
     wsPath: '/izinet-ws',
@@ -257,7 +257,7 @@ test('validateUpstream: ws-tls без publicKey/shortId и валидация ws
   const badPath = validateUpstream({
     host: 'izinet.online',
     port: 443,
-    uuid: '4a668db8-1558-4d46-9ff5-99487dc6632b',
+    uuid: '11111111-1111-4111-8111-111111111111',
     transport: 'ws-tls',
     sni: 'izinet.online',
     wsPath: 'no-slash; id',

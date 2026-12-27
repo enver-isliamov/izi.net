@@ -299,21 +299,69 @@ router.get('/tests', adminOnly, async (_req, res) => {
     push('Каскад и Relay', 'exit-inbound-2443', 'Exit inbound :2443 (header.type и клиент)',
       exitCheck.status, exitCheck.detail);
 
-    const gcoreWsUrl = process.env.CASCADE_GCORE_WS_URL || 'https://cdn.izinet.online/izinet-ws';
-    const gcoreConnectHost = process.env.CASCADE_GCORE_CONNECT_HOST !== undefined
-      ? process.env.CASCADE_GCORE_CONNECT_HOST.trim()
-      : (process.env.CASCADE_GCORE_WS_URL ? '' : '92.223.84.84');
-    const wsUrl = process.env.CASCADE_WS_URL || 'https://izinet.online/izinet-ws';
+    // SEC-SANITIZE-001: Никаких боевых CDN-алиасов и Anycast IP в публичном репо.
+    let cdnCfg: { wsUrl?: string; connectHost?: string } = {};
+    try {
+      const { data: cdnRow } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'CASCADE_CDN_CONFIG')
+        .maybeSingle();
+      if (cdnRow?.value) {
+        if (typeof cdnRow.value === 'string') {
+          const trimmed = cdnRow.value.trim();
+          if (trimmed.startsWith('{')) {
+            const parsed = JSON.parse(trimmed);
+            cdnCfg = {
+              wsUrl: typeof parsed?.wsUrl === 'string' ? parsed.wsUrl.trim() : undefined,
+              connectHost: typeof parsed?.connectHost === 'string' ? parsed.connectHost.trim() : undefined,
+            };
+          } else if (/^https?:\/\//i.test(trimmed)) {
+            cdnCfg = { wsUrl: trimmed };
+          }
+        } else if (typeof cdnRow.value === 'object') {
+          const parsed = cdnRow.value as { wsUrl?: unknown; connectHost?: unknown };
+          cdnCfg = {
+            wsUrl: typeof parsed?.wsUrl === 'string' ? parsed.wsUrl.trim() : undefined,
+            connectHost: typeof parsed?.connectHost === 'string' ? parsed.connectHost.trim() : undefined,
+          };
+        }
+      }
+    } catch {
+      // Настройка опциональная: при сбое чтения остаёмся на env / RELAY_CASCADE.
+    }
+
+    const gcoreWsUrl = (
+      process.env.CASCADE_GCORE_WS_URL ||
+      cdnCfg.wsUrl ||
+      relay?.cdnWsUrl ||
+      ''
+    ).trim();
+    const gcoreConnectHost = (
+      process.env.CASCADE_GCORE_CONNECT_HOST !== undefined
+        ? process.env.CASCADE_GCORE_CONNECT_HOST
+        : (cdnCfg.connectHost || relay?.cdnConnectHost || '')
+    ).trim();
+    const publicBase = (process.env.PUBLIC_URL || 'https://izinet.online').replace(/\/$/, '');
+    const wsUrl = (process.env.CASCADE_WS_URL || `${publicBase}/izinet-ws`).trim();
+
     const [gcoreRes, wsRes, sshRes, snapshot] = await Promise.all([
-      probeWsUpgrade(gcoreWsUrl, 6000, gcoreConnectHost ? { connectHost: gcoreConnectHost } : undefined),
+      gcoreWsUrl
+        ? probeWsUpgrade(gcoreWsUrl, 6000, gcoreConnectHost ? { connectHost: gcoreConnectHost } : undefined)
+        : Promise.resolve(null),
       probeWsUpgrade(wsUrl, 6000),
       relay?.ip ? probeSshBanner(relay.ip, relay.port || 48390, 4000) : Promise.resolve(null),
       Promise.resolve().then(() => readHostCascadeSnapshot()),
     ]);
 
-    const gcoreCls = classifyWsUpgradeResult(gcoreRes, 'Gcore CDN');
-    push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
-      gcoreCls.status, `${gcoreWsUrl}${gcoreConnectHost ? ` (${gcoreConnectHost})` : ''} → ${gcoreCls.detail}`, gcoreRes.ms);
+    if (gcoreRes && gcoreWsUrl) {
+      const gcoreCls = classifyWsUpgradeResult(gcoreRes, 'Gcore CDN');
+      push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
+        gcoreCls.status, `${gcoreWsUrl}${gcoreConnectHost ? ` (${gcoreConnectHost})` : ''} → ${gcoreCls.detail}`, gcoreRes.ms);
+    } else {
+      push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
+        'warn', 'CDN WS-шлюз не настроен для автопроверки (укажите CASCADE_CDN_CONFIG в Supabase settings или CASCADE_GCORE_WS_URL / CASCADE_GCORE_CONNECT_HOST в .env)');
+    }
 
     const wsCls = classifyWsUpgradeResult(wsRes, 'Cloudflare');
     push('Каскад и Relay', 'cascade-ws-public', 'Cloudflare WS-шлюз (/izinet-ws)',
@@ -342,7 +390,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         `izinet-ws=${snapshot.wsService}, port8080=${snapshot.wsPort8080 ? 'open' : 'closed'}, nginx=${snapshot.nginxService}, location /izinet-ws=${snapshot.nginxWsLocation ? 'yes' : 'no'}, ${wsCfgInfo}`
       );
 
-      const wsPublicOk = gcoreRes.upgraded || gcoreRes.statusCode === 101 || wsRes.upgraded || wsRes.statusCode === 101;
+      const wsPublicOk = Boolean(gcoreRes?.upgraded || gcoreRes?.statusCode === 101 || wsRes.upgraded || wsRes.statusCode === 101);
       let tunnelSyncStatus: TestStatus = 'ok';
       if (snapshot.syncTimer !== 'active') {
         tunnelSyncStatus = 'warn';

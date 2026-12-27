@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Restart=always
 RestartSec=5
-ExecStart=/usr/bin/ssh -N -R 127.0.0.1:2443:127.0.0.1:2443 -p 48390 -o BatchMode=yes -o ConnectTimeout=15 -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=no root@104.143.201.3
+ExecStart=/usr/bin/ssh -N -R 127.0.0.1:2443:127.0.0.1:2443 -p 48390 -o BatchMode=yes -o ConnectTimeout=15 -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=no root@<RELAY_IP>
 StandardOutput=append:/var/log/izinet/relay-tunnel.log
 StandardError=append:/var/log/izinet/relay-tunnel.log
 

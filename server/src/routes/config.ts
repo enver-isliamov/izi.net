@@ -217,16 +217,22 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
             // Categorize: direct IP WS vs Cloudflare CDN WS
             if (link.includes('Cloudflare') || link.includes('@izinet.online') || link.includes('@172.67.') || link.includes('@104.21.')) {
               fallbackCdnLinks.push(link);
-            } else if (link.includes('_IP') || link.includes('@89.125.17.44')) {
+            } else if (link.includes('_IP') || /@\d{1,3}(?:\.\d{1,3}){3}:/.test(link)) {
               primaryDirectLinks.push(link);
             } else {
               secondaryDirectLinks.push(link);
             }
           }
         }
+        // SEC-SANITIZE-001: Берём UUID для auto-fallback из env или из WS_FALLBACK_LINK (Supabase), без хардкода в репо.
+        const wsUuid = (
+          process.env.CASCADE_WS_UUID ||
+          rawWs.match(/vless:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})@/i)?.[1] ||
+          ''
+        ).trim();
         // Add dynamic Cloudflare Auto proxy node for proxied domain to fallback list
-        if (!rawWs.includes('@izinet.online:443')) {
-          fallbackCdnLinks.push(`vless://4a668db8-1558-4d46-9ff5-99487dc6632b@izinet.online:443?alpn=http%2F1.1&encryption=none&fp=firefox&host=izinet.online&path=%2Fizinet-ws&security=tls&sni=izinet.online&type=ws&packetEncoding=xudp#izinet_Cloudflare_Auto`);
+        if (wsUuid && !rawWs.includes('@izinet.online:443')) {
+          fallbackCdnLinks.push(`vless://${wsUuid}@izinet.online:443?alpn=http%2F1.1&encryption=none&fp=firefox&host=izinet.online&path=%2Fizinet-ws&security=tls&sni=izinet.online&type=ws&packetEncoding=xudp#izinet_Cloudflare_Auto`);
         }
       }
     } catch (e: any) {
@@ -306,8 +312,8 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
               ? 'gRPC'
               : (normalized.includes('type=xhttp') ? 'XHTTP' : (port === '443' ? 'Reality' : `Reality_${port}`));
             const serverBaseName = matchedServer?.name || 'OneD';
-            const rawIp = matchedServer?.ip || '89.125.17.44';
-            const serverIp = rawIp.replace(/^https?:\/\//, '').split(':')[0] || '89.125.17.44';
+            const rawIp = matchedServer?.ip || process.env.PUBLIC_IP || '';
+            const serverIp = rawIp.replace(/^https?:\/\//, '').split(':')[0] || '';
 
             secondaryDirectLinks.push(normalized.replace(/(#.*)?$/, `#${formatRemark(serverBaseName, protoSuffix)}`));
             if (serverIp && serverIp !== targetHost) {
@@ -327,14 +333,17 @@ router.get(['/:id', '/sub/:id', '/user/subscription/universal/:id', '/subscripti
           if (activeServers.length > 0) {
             for (const server of activeServers) {
               const host = server.domain || server.public_host || server.ip || defaultVpnHost;
-              const cleanIp = (server.ip || '89.125.17.44').replace(/^https?:\/\//, '').split(':')[0];
+              const cleanIp = (server.ip || process.env.PUBLIC_IP || '').replace(/^https?:\/\//, '').split(':')[0];
               if (cleanIp) {
                 primaryDirectLinks.push(`hysteria2://${hyPassword}@${cleanIp}:443?insecure=1&sni=vpn.izinet.online#${formatRemark(server.name || 'Server', 'Hysteria2_IP')}`);
               }
               secondaryDirectLinks.push(`hysteria2://${hyPassword}@${host}:443?insecure=1&sni=vpn.izinet.online#${formatRemark(server.name || 'Server', 'Hysteria2')}`);
             }
           } else {
-            primaryDirectLinks.push(`hysteria2://${hyPassword}@89.125.17.44:443?insecure=1&sni=vpn.izinet.online#izinet_Hysteria2_IP`);
+            const fallbackExitIp = (process.env.PUBLIC_IP || '').replace(/^https?:\/\//, '').split(':')[0];
+            if (fallbackExitIp) {
+              primaryDirectLinks.push(`hysteria2://${hyPassword}@${fallbackExitIp}:443?insecure=1&sni=vpn.izinet.online#izinet_Hysteria2_IP`);
+            }
             secondaryDirectLinks.push(`hysteria2://${hyPassword}@${defaultVpnHost}:443?insecure=1&sni=vpn.izinet.online#izinet_Hysteria2`);
           }
         }
