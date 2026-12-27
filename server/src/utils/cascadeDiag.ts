@@ -277,10 +277,10 @@ function parseMaybeObj(value: any): any {
   return {};
 }
 
-export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; detail: string } {
-  const inbound = (inbounds || []).find((i: any) => Number(i?.port) === 2443);
+export function checkExitCascadeInbound(inbounds: any[], targetPort = 2443): { status: DiagStatus; detail: string } {
+  const inbound = (inbounds || []).find((i: any) => Number(i?.port) === targetPort);
   if (!inbound) {
-    return { status: 'warn', detail: 'инбаунд :2443 не найден в 3x-ui' };
+    return { status: 'warn', detail: `инбаунд :${targetPort} не найден в 3x-ui` };
   }
   const ss = parseMaybeObj(inbound.streamSettings);
   const st = parseMaybeObj(inbound.settings);
@@ -294,17 +294,17 @@ export function checkExitCascadeInbound(inbounds: any[]): { status: DiagStatus; 
   if (headerType === 'http') {
     return {
       status: 'fail',
-      detail: 'инбаунд :2443 имеет tcpSettings.header.type=http (несовместимо с Reality+Vision; запустите scripts/fix_exit_2443_header.py)',
+      detail: `инбаунд :${targetPort} имеет tcpSettings.header.type=http (несовместимо с Reality+Vision; запустите scripts/fix_exit_2443_header.py)`,
     };
   }
   if (!enabled) {
-    return { status: 'fail', detail: `инбаунд :2443 выключен (security=${security}, header=${headerType})` };
+    return { status: 'fail', detail: `инбаунд :${targetPort} выключен (security=${security}, header=${headerType})` };
   }
   if (security !== 'reality') {
-    return { status: 'warn', detail: `инбаунд :2443 использует security=${security} вместо reality (header=${headerType})` };
+    return { status: 'warn', detail: `инбаунд :${targetPort} использует security=${security} вместо reality (header=${headerType})` };
   }
   if (activeClients.length === 0) {
-    return { status: 'fail', detail: 'инбаунд :2443 включён, но активных клиентов нет' };
+    return { status: 'fail', detail: `инбаунд :${targetPort} включён, но активных клиентов нет` };
   }
   const clientInfo = relayClient
     ? `relay-cascade (${relayClient.enable === false ? 'выключен' : 'активен'})`
@@ -387,10 +387,13 @@ export function selectExitServerEntry(
     if (matched) return { entry: matched };
   }
 
-  const localCandidates = entries.filter((e) => {
-    const api = String(e.server.api_url || '').toLowerCase();
-    return api.includes('x3-ui') || api.includes('127.0.0.1') || api.includes('localhost');
-  });
+  // В таблице vpn_servers адрес панели хранится в server.ip || server.domain (см. xui.service.ts:922).
+  const localCandidates = entries.filter((e) =>
+    [e.server.ip, e.server.domain, e.server.api_url].some((val) => {
+      const s = String(val || '').toLowerCase();
+      return s.includes('x3-ui') || s.includes('127.0.0.1') || s.includes('localhost');
+    })
+  );
   if (localCandidates.length === 1) {
     return { entry: localCandidates[0] };
   }
@@ -414,7 +417,8 @@ export function checkExitCascadeInboundForExit(
   if (entry.loadError) {
     return { status: 'fail', detail: `exit «${name}»: не удалось прочитать инбаунды (${entry.loadError})` };
   }
-  const res = checkExitCascadeInbound(entry.inbounds);
+  const targetPort = relay?.exitPort && relay.exitPort !== 443 ? relay.exitPort : 2443;
+  const res = checkExitCascadeInbound(entry.inbounds, targetPort);
   return { status: res.status, detail: `exit «${name}»: ${res.detail}` };
 }
 

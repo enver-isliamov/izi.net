@@ -209,4 +209,23 @@ test('checkExitCascadeInboundForExit: выбирает только настро
   assert.equal(loadErr.status, 'fail');
   assert.ok(loadErr.detail.includes('Amsterdam'));
   assert.ok(loadErr.detail.includes('ECONNREFUSED'));
+
+  const localByServerIp = {
+    server: { id: 'nl-local', name: 'Amsterdam Local', ip: 'http://x3-ui:2053' },
+    inbounds: [
+      {
+        port: 2444,
+        enable: true,
+        streamSettings: { security: 'reality', tcpSettings: { header: { type: 'http' } } },
+        settings: { clients: [{ email: 'relay-cascade', enable: true }] },
+      },
+    ],
+  };
+  const customPort = checkExitCascadeInboundForExit(
+    [healthyOther, localByServerIp],
+    { exitHost: '127.0.0.1', exitPort: 2444, tunnel: true }
+  );
+  assert.equal(customPort.status, 'fail');
+  assert.ok(customPort.detail.includes('Amsterdam Local'));
+  assert.ok(customPort.detail.includes(':2444'));
 });
