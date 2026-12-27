@@ -106,6 +106,7 @@ test('relay cf-ws script: валидация, Cloudflare WS, автооткат 
   assert.ok(!script.includes('subprocess.run(["systemctl", "restart", "xray"], check=True)'), 'systemctl restart не должен падать по check=True до rollback()');
   assert.ok(script.includes('direct relay IP baseline unavailable'), 'нет fail-closed отказа при недоступном direct_ip');
   assert.ok(script.includes('fingerprint: str = "firefox"'), 'дефолтный fingerprint должен быть firefox (Антипаттерн №14)');
+  assert.ok(script.includes('min_probe_bytes'), 'нет проверки объёма ≥64KB против 16КБ-лимита ТСПУ');
 });
 
 test('adminTests и update.sh: диагностика каскада и BatchMode=yes для SSH на relay', () => {

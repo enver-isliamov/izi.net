@@ -88,12 +88,28 @@ class ApplyRelayCfCascadeTest(unittest.TestCase):
                 return 0, "104.143.201.3", ""
             if "--socks5-hostname" in cmd and "api.ipify.org" in url:
                 return 0, "89.125.17.44\n200", ""
+            if "--socks5-hostname" in cmd and "speed.cloudflare.com" in url:
+                return 0, "200 65536", ""
             if "--socks5-hostname" in cmd and "ya.ru" in url:
                 return 0, "302", ""
             return 1, "", "unexpected"
 
         with mock.patch.object(mod, "run_curl", side_effect=fake_curl):
             self.assertTrue(mod.run_probes(1080))
+
+    def test_run_probes_fails_on_16kb_cap(self):
+        def fake_curl(cmd, timeout=20):
+            url = cmd[-1]
+            if "--socks5-hostname" not in cmd and "api.ipify.org" in url:
+                return 0, "104.143.201.3", ""
+            if "--socks5-hostname" in cmd and "api.ipify.org" in url:
+                return 0, "89.125.17.44\n200", ""
+            if "--socks5-hostname" in cmd and "speed.cloudflare.com" in url:
+                return 28, "200 8192", "Operation timed out"
+            return 0, "302", ""
+
+        with mock.patch.object(mod, "run_curl", side_effect=fake_curl):
+            self.assertFalse(mod.run_probes(1080))
 
     def test_build_cf_ws_outbound_fingerprint_and_no_legacy_fields(self):
         ob_default = mod.build_cf_ws_outbound(

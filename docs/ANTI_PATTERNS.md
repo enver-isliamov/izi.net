@@ -201,6 +201,18 @@
 
 ---
 
+## ❌ АНТИПАТТЕРН 15: Каскад с московского Relay (`104.143.201.3`) через Cloudflare CDN на сторонний домен (`izinet.online`) — ТСПУ-лимит 16 КБ
+
+- **Что пробовали:** `cascade-exit` с московского relay (`104.143.201.3`) через Cloudflare WS (`izinet.online:443/izinet-ws`, `fp=firefox`, все 3 IP `104.21.42.209` / `172.67.166.75` / `162.159.153.4`), а также прямой `curl` на `izinet.online/assets/*.js`, `TLS 1.2`, альтернативные HTTPS-порты Cloudflare (`8443/2053/2083/2087/2096`) и Xray `fragment=tlshello`/`1-3`.
+- **Симптом:** мелкие запросы (`api.ipify.org` 12 Б, DNS `1.1.1.1:53`, `500 Б`, `4000 Б`) проходят успешно (`HTTP 200`, `89.125.17.44`), но **любая загрузка >16 КБ** (Google, YouTube, `speed.cloudflare.com/__down?bytes=10000+` через туннель и даже кэшированный `cf-cache-status: REVALIDATED` JS-бандл напрямую с `izinet.online`) намертво зависает ровно на **11 952–12 290 Б тела (+ ~4 КБ TLS = 16 КБ)**, тогда как собственные домены Cloudflare (`www.cloudflare.com` 1.37 МБ, `cdnjs.cloudflare.com` 87 КБ, `speed.cloudflare.com` 64 КБ), `raw.githubusercontent.com` (Fastly, 48 КБ) и `google.com` (92 КБ) с того же Relay качаются на полной скорости.
+- **Первопричина (Root Cause):** ТСПУ на маршруте провайдера московского relay применяет жёсткий лимит 16 КБ на TCP-соединение для сторонних доменов за Cloudflare (`izinet.online`), не обходимый сменой Cloudflare IP, `TLS 1.2` или `fragment=tlshello`; одновременно заблокированы прямые IP зарубежных хостингов (Hostkey `89.125.17.44` по TCP payload и UDP 443, Hetzner `78.46.170.2`).
+- **Правильное рабочее решение:**
+  1. Никогда не считать каскад рабочим только по 12-байтной проверке `api.ipify.org` — обязателен throughput-тест ≥ 64 КБ (`scripts/apply_relay_cf_cascade.py`).
+  2. Для пользователей, у чьего ISP Cloudflare не режется на 16 КБ, использовать прямой `izinet_Cloudflare_*` fallback (аварийно отключать cascade-only режим).
+  3. Для полноценного каскада Москва → Амстердам нужен канал вне 16КБ-фильтра Cloudflare и вне блокировки Hostkey: альтернативный не-Cloudflare CDN (например, Fastly / Gcore / CloudFront) либо смена провайдера/IP Relay/Exit.
+
+---
+
 ## 📝 ПРАВИЛО ДОБАВЛЕНИЯ НОВЫХ АНТИПАТТЕРНОВ
 
 Если при тестировании любого нового метода (например, нового SNI, другого транспорта, настройки Cloudflare Workers и т.д.) метод показывает неработоспособность в боевых условиях (в сетях РФ/Крыма):

@@ -29,6 +29,8 @@ DEFAULT_PORT = 443
 DEFAULT_PATH = "/izinet-ws"
 DEFAULT_UUID = "4a668db8-1558-4d46-9ff5-99487dc6632b"
 DEFAULT_SOCKS_PORT = 1080
+DEFAULT_THROUGHPUT_URL = "https://speed.cloudflare.com/__down?bytes=65536"
+DEFAULT_MIN_PROBE_BYTES = 65536
 
 UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -61,6 +63,19 @@ def parse_args():
         dest="direct_ip",
         default=os.environ.get("RELAY_DIRECT_IP", ""),
         help="Явный IPv4 relay для проверки утечки в direct, если api.ipify.org/ifconfig.me недоступны",
+    )
+    parser.add_argument(
+        "--throughput-url",
+        dest="throughput_url",
+        default=os.environ.get("CASCADE_THROUGHPUT_URL", DEFAULT_THROUGHPUT_URL),
+        help="URL для проверки объёма ≥64КБ против 16КБ-лимита ТСПУ",
+    )
+    parser.add_argument(
+        "--min-probe-bytes",
+        dest="min_probe_bytes",
+        type=int,
+        default=int(os.environ.get("CASCADE_MIN_PROBE_BYTES", str(DEFAULT_MIN_PROBE_BYTES))),
+        help="Минимум скачанных байт для throughput probe (0 — отключить)",
     )
     parser.add_argument(
         "--socks-port",
@@ -181,7 +196,12 @@ def detect_direct_ip() -> str:
     return ""
 
 
-def run_probes(socks_port: int, direct_ip_override: str = "") -> bool:
+def run_probes(
+    socks_port: int,
+    direct_ip_override: str = "",
+    throughput_url: str = DEFAULT_THROUGHPUT_URL,
+    min_probe_bytes: int = DEFAULT_MIN_PROBE_BYTES,
+) -> bool:
     socks = f"127.0.0.1:{socks_port}"
     direct_ip = (direct_ip_override or "").strip() or detect_direct_ip()
     if direct_ip:
@@ -214,6 +234,38 @@ def run_probes(socks_port: int, direct_ip_override: str = "") -> bool:
     except Exception as exc:
         print(f"ERROR: foreign probe exception: {exc}")
         return False
+
+    if min_probe_bytes > 0:
+        # FIX-RELAY-CASCADE-005: 12-байтный api.ipify.org проходит даже при 16КБ-лимите ТСПУ (Антипаттерн №15).
+        try:
+            rc, out, err = run_curl(
+                [
+                    "curl", "-4", "-sS", "-m", "15",
+                    "--socks5-hostname", socks,
+                    "-o", "/dev/null",
+                    "-w", "%{http_code} %{size_download}",
+                    throughput_url,
+                ],
+                timeout=20,
+            )
+            parts = out.split()
+            tp_code = parts[0] if parts else "000"
+            try:
+                tp_bytes = int(float(parts[1])) if len(parts) > 1 else 0
+            except ValueError:
+                tp_bytes = 0
+            print(f"throughput probe via {socks}: HTTP={tp_code} bytes={tp_bytes} (min={min_probe_bytes})")
+            if err:
+                print(f"throughput probe stderr: {err}")
+            if rc != 0 or tp_code != "200" or tp_bytes < min_probe_bytes:
+                print(
+                    f"ERROR: throughput probe failed ({tp_bytes} < {min_probe_bytes} bytes) "
+                    "— possible 16KB TSPU cap (Anti-Pattern 15)"
+                )
+                return False
+        except Exception as exc:
+            print(f"ERROR: throughput probe exception: {exc}")
+            return False
 
     try:
         rc, code, err = run_curl(
@@ -342,7 +394,12 @@ def main() -> int:
         print("skipping live probes (--skip-probe)")
         return 0
 
-    if not run_probes(socks_port, direct_ip_override=direct_ip):
+    if not run_probes(
+        socks_port,
+        direct_ip_override=direct_ip,
+        throughput_url=args.throughput_url,
+        min_probe_bytes=args.min_probe_bytes,
+    ):
         rollback(backup_path, config_path)
         return 1
 
