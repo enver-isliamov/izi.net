@@ -147,6 +147,13 @@ export default function AdminMaintenance() {
     toast.success('Команда обновления скопирована!');
   };
 
+  const RELAY_UPDATE_CMD = `curl -fsSL https://raw.githubusercontent.com/enver-isliamov/izi.net/main/scripts/apply_relay_cf_cascade.py -o /tmp/apply_relay_cf_cascade.py && python3 /tmp/apply_relay_cf_cascade.py`;
+
+  const handleCopyRelayUpdateScript = () => {
+    navigator.clipboard.writeText(RELAY_UPDATE_CMD);
+    toast.success('Команда для Relay скопирована!');
+  };
+
   const handleStartGitUpdate = async () => {
     setShowGitConfirmModal(false);
     setIsGitUpdating(true);
@@ -404,6 +411,29 @@ export default function AdminMaintenance() {
               onClick={handleCopyDeployScript}
               className="p-1.5 bg-blue-500/20 hover:bg-blue-500/40 text-blue-300 rounded-lg transition-colors border border-blue-500/30 shrink-0"
               title="Копировать команду для SSH"
+            >
+              <Copy size={12} />
+            </button>
+          </div>
+        </div>
+
+        {/* Manual Moscow Relay update fallback */}
+        <div className="space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/5 p-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-semibold text-amber-300">
+              Обновление московского Relay (ручной fallback, если SSH с Exit заблокирован)
+            </div>
+            <p className="text-[11px] text-zinc-400 leading-relaxed">
+              Кнопка «Обновить всё из GitHub» обновляет Exit и пытается применить скрипты на московский Relay по SSH автоматически. Если прямой канал Exit→Relay блокируется ТСПУ, выполните на Relay (<span className="font-mono text-zinc-300">104.143.201.3</span>) команду вручную:
+            </p>
+          </div>
+          <div className="bg-black/50 border border-amber-500/20 rounded-xl p-3 font-mono text-[11px] text-amber-200 overflow-x-auto whitespace-pre flex items-center justify-between">
+            <span className="truncate mr-2">{RELAY_UPDATE_CMD}</span>
+            <button
+              type="button"
+              onClick={handleCopyRelayUpdateScript}
+              className="p-1.5 bg-amber-500/20 hover:bg-amber-500/40 text-amber-200 rounded-lg transition-colors border border-amber-500/30 shrink-0"
+              title="Копировать команду для Relay"
             >
               <Copy size={12} />
             </button>
