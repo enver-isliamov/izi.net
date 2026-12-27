@@ -231,6 +231,15 @@ if (( ! DRY_RUN )); then
       || warn "Multi-protocol relay не настроен (SSH Exit→Relay недоступен или заблокирован); при необходимости запустите на relay вручную"
   fi
 
+  # Cascade outbound: Gcore CDN WS-TLS (идемпотентно, с проверкой >=64KB и автооткатом).
+  if [[ -f scripts/apply_relay_cf_cascade.py ]]; then
+    RELAY_HOST="${RELAY_HOST:-104.143.201.3}"
+    log "Проверяю/обновляю cascade-exit на relay ${RELAY_HOST}..."
+    ssh -p 48390 -o BatchMode=yes -o StrictHostKeyChecking=no -o ConnectTimeout=10 \
+      "root@${RELAY_HOST}" "python3 -" < scripts/apply_relay_cf_cascade.py \
+      || warn "cascade-exit на relay не обновлён по SSH (канал Exit→Relay заблокирован); при необходимости выполните команду для Relay из админки"
+  fi
+
   # WS Fallback: проверка активности службы Xray WS
   if systemctl is-active --quiet izinet-ws.service 2>/dev/null; then
     ok "Служба izinet-ws активна"

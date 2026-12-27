@@ -24,11 +24,15 @@ import sys
 import time
 
 DEFAULT_CONFIG = "/usr/local/etc/xray/config.json"
-DEFAULT_HOST = "izinet.online"
+DEFAULT_HOST = "92.223.84.84"
+DEFAULT_SNI = "cdn.izinet.online"
+DEFAULT_WS_HOST = "cdn.izinet.online"
 DEFAULT_PORT = 443
 DEFAULT_PATH = "/izinet-ws"
 DEFAULT_UUID = "4a668db8-1558-4d46-9ff5-99487dc6632b"
 DEFAULT_SOCKS_PORT = 1080
+DEFAULT_THROUGHPUT_URL = "https://speed.cloudflare.com/__down?bytes=65536"
+DEFAULT_MIN_PROBE_BYTES = 65536
 
 UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
@@ -42,7 +46,7 @@ ALLOWED_FINGERPRINTS = ("", "none", "chrome", "firefox", "safari", "ios", "edge"
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Переключение outbound cascade-exit на VLESS + WS + TLS через Cloudflare CDN"
+        description="Переключение outbound cascade-exit на VLESS + WS + TLS через CDN (по умолчанию Gcore Anycast 92.223.84.84 / cdn.izinet.online)"
     )
     parser.add_argument("--config", default=os.environ.get("XRAY_CONFIG", DEFAULT_CONFIG))
     parser.add_argument("--host", default=os.environ.get("CASCADE_WS_HOST", DEFAULT_HOST))
@@ -53,14 +57,27 @@ def parse_args():
     parser.add_argument("--uuid", default=os.environ.get("CASCADE_WS_UUID", DEFAULT_UUID))
     parser.add_argument(
         "--fingerprint",
-        default=os.environ.get("CASCADE_WS_FINGERPRINT", "chrome"),
-        help="uTLS fingerprint (chrome, firefox, safari, ios, edge, none)",
+        default=os.environ.get("CASCADE_WS_FINGERPRINT", "firefox"),
+        help="uTLS fingerprint (firefox, chrome, safari, ios, edge, none)",
     )
     parser.add_argument(
         "--direct-ip",
         dest="direct_ip",
         default=os.environ.get("RELAY_DIRECT_IP", ""),
         help="Явный IPv4 relay для проверки утечки в direct, если api.ipify.org/ifconfig.me недоступны",
+    )
+    parser.add_argument(
+        "--throughput-url",
+        dest="throughput_url",
+        default=os.environ.get("CASCADE_THROUGHPUT_URL", DEFAULT_THROUGHPUT_URL),
+        help="URL для проверки объёма ≥64КБ против 16КБ-лимита ТСПУ",
+    )
+    parser.add_argument(
+        "--min-probe-bytes",
+        dest="min_probe_bytes",
+        type=int,
+        default=int(os.environ.get("CASCADE_MIN_PROBE_BYTES", str(DEFAULT_MIN_PROBE_BYTES))),
+        help="Минимум скачанных байт для throughput probe (0 — отключить)",
     )
     parser.add_argument(
         "--socks-port",
@@ -82,13 +99,28 @@ def is_ipv4(value: str) -> bool:
         return False
 
 
+def is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip())
+        return True
+    except Exception:
+        return False
+
+
 def validate_args(args) -> tuple[str, str, str, str, int, str, int, str, str]:
     host = (args.host or "").strip()
-    sni = (args.sni or "").strip() or host
-    ws_host = (args.ws_host or "").strip() or sni
+    raw_sni = (args.sni or "").strip()
+    if raw_sni:
+        sni = raw_sni
+    elif is_ip_literal(host):
+        # IP literal cannot be used as TLS SNI; fall back to DEFAULT_SNI (cdn.izinet.online).
+        sni = DEFAULT_SNI
+    else:
+        sni = host
+    ws_host = (args.ws_host or "").strip() or (DEFAULT_WS_HOST if sni == DEFAULT_SNI else sni)
     ws_path = (args.path or "").strip()
     uuid = (args.uuid or "").strip()
-    fingerprint = (getattr(args, "fingerprint", "chrome") or "").strip().lower()
+    fingerprint = (getattr(args, "fingerprint", "firefox") or "").strip().lower()
     direct_ip = (getattr(args, "direct_ip", "") or "").strip()
 
     if not host or any(ch.isspace() for ch in host):
@@ -122,10 +154,12 @@ def build_cf_ws_outbound(
     sni: str,
     ws_host: str,
     ws_path: str,
-    fingerprint: str = "chrome",
+    fingerprint: str = "firefox",
 ) -> dict:
     # RELAY-CASCADE-002: Без flow (Vision запрещён для WS) и без allowInsecure (убран в Xray 26.11+,
     # Cloudflare отдаёт валидный сертификат).
+    # FIX-RELAY-CASCADE-003: firefox проходит ТСПУ к Cloudflare WS с московского relay, тогда как
+    # chrome/native Go TLS (PQ X25519MLKEM768) зависают по таймауту (Антипаттерн №14).
     tls_settings: dict = {
         "serverName": sni,
         "alpn": ["http/1.1"],
@@ -179,7 +213,12 @@ def detect_direct_ip() -> str:
     return ""
 
 
-def run_probes(socks_port: int, direct_ip_override: str = "") -> bool:
+def run_probes(
+    socks_port: int,
+    direct_ip_override: str = "",
+    throughput_url: str = DEFAULT_THROUGHPUT_URL,
+    min_probe_bytes: int = DEFAULT_MIN_PROBE_BYTES,
+) -> bool:
     socks = f"127.0.0.1:{socks_port}"
     direct_ip = (direct_ip_override or "").strip() or detect_direct_ip()
     if direct_ip:
@@ -212,6 +251,38 @@ def run_probes(socks_port: int, direct_ip_override: str = "") -> bool:
     except Exception as exc:
         print(f"ERROR: foreign probe exception: {exc}")
         return False
+
+    if min_probe_bytes > 0:
+        # FIX-RELAY-CASCADE-005: 12-байтный api.ipify.org проходит даже при 16КБ-лимите ТСПУ (Антипаттерн №15).
+        try:
+            rc, out, err = run_curl(
+                [
+                    "curl", "-4", "-sS", "-m", "15",
+                    "--socks5-hostname", socks,
+                    "-o", "/dev/null",
+                    "-w", "%{http_code} %{size_download}",
+                    throughput_url,
+                ],
+                timeout=20,
+            )
+            parts = out.split()
+            tp_code = parts[0] if parts else "000"
+            try:
+                tp_bytes = int(float(parts[1])) if len(parts) > 1 else 0
+            except ValueError:
+                tp_bytes = 0
+            print(f"throughput probe via {socks}: HTTP={tp_code} bytes={tp_bytes} (min={min_probe_bytes})")
+            if err:
+                print(f"throughput probe stderr: {err}")
+            if rc != 0 or tp_code != "200" or tp_bytes < min_probe_bytes:
+                print(
+                    f"ERROR: throughput probe failed ({tp_bytes} < {min_probe_bytes} bytes) "
+                    "— possible 16KB TSPU cap (Anti-Pattern 15)"
+                )
+                return False
+        except Exception as exc:
+            print(f"ERROR: throughput probe exception: {exc}")
+            return False
 
     try:
         rc, code, err = run_curl(
@@ -267,7 +338,7 @@ def main() -> int:
 
     already_matches = existing == desired
     if already_matches and not args.force:
-        print("cascade-exit already uses Cloudflare WS; no restart")
+        print("cascade-exit already matches desired CDN WS config; no restart")
         return 0
 
     backup_path = f"{config_path}.bak.cfws.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -340,11 +411,16 @@ def main() -> int:
         print("skipping live probes (--skip-probe)")
         return 0
 
-    if not run_probes(socks_port, direct_ip_override=direct_ip):
+    if not run_probes(
+        socks_port,
+        direct_ip_override=direct_ip,
+        throughput_url=args.throughput_url,
+        min_probe_bytes=args.min_probe_bytes,
+    ):
         rollback(backup_path, config_path)
         return 1
 
-    print("Cloudflare WS cascade is active and verified")
+    print("CDN WS cascade is active and verified")
     return 0
 
 

@@ -1,11 +1,11 @@
 # Рабочая схема каскада izi.net
 
-**Статус:** Миграция upstream на Cloudflare WS TLS (`RELAY-CASCADE-002`, 27.12.2026). Ранее работала схема с reverse SSH-туннелем (проверена 06.12.2026 10:39–10:43 MSK).  
+**Статус:** ✅ **Активен и проверен (27.12.2026 15:31 UTC, `RELAY-CASCADE-006`)** через **Gcore CDN Anycast (`92.223.84.84:443`, `SNI/Host: cdn.izinet.online`, `/izinet-ws`, `fp=firefox`)**. Замеры с московского Relay `104.143.201.3`: `api.ipify.org` → `89.125.17.44`, `google` `90 КБ` за `0.42 с`, `youtube` `910 КБ` за `0.63 с` (`1.43 МБ/с`), `500 КБ` за `0.54 с`, 6× параллельных `64 КБ` за `0.68–0.81 с`, RU-direct (`ya.ru`) → `HTTP 302`.  
 **Geo-routing:** включён 06.12.2026 11:19 MSK: RU → Москва, foreign → Амстердам.
 **Multi-protocol:** TCP Reality, gRPC, XHTTP, WS идут через relay-каскад на `48390`; Hysteria2-сервер готов, но внешний UDP 443 не проходит.
 **Эталонный клиент:** Xray 26.11.9 (Windows), официальный клиент; Hysteria 2.14.0 для Hysteria2.  
 **Серверы:** relay `104.143.201.3` (Москва), exit `89.125.17.44` (Амстердам).  
-**Ветка фикса:** `fix/relay-cf-ws-cascade` (основной upstream `cascade-exit` — Cloudflare WS TLS через `scripts/apply_relay_cf_cascade.py`).
+**Ветка фикса:** `fix/relay-gcore-cascade-out-of-box` (дефолтный upstream `cascade-exit` — Gcore CDN Anycast WS TLS через `scripts/apply_relay_cf_cascade.py`).
 
 ## 1. Схема
 
@@ -18,16 +18,18 @@ Hiddify / Xray
   ▼
 relay xray inbounds (10443–10446)
   ├─ RU (geosite:category-ru, geoip:ru) → direct (Москва)
-  └─ foreign → outbound cascade-exit (VLESS + WS + TLS, без flow/allowInsecure)
+  └─ foreign → outbound cascade-exit (VLESS + WS + TLS, fp=firefox, без flow/allowInsecure)
         ▼
-  izinet.online:443/izinet-ws  (Cloudflare CDN)
+  92.223.84.84:443/izinet-ws  (Gcore CDN Anycast, SNI/Host: cdn.izinet.online)
         ▼
-  exit nginx → izinet-ws.service (127.0.0.1:8080)
+  exit 89.125.17.44:443 → nginx :3443 → izinet-ws.service (127.0.0.1:8080)
         ▼
   89.125.17.44 → интернет
 ```
 
-> **Устаревший upstream (заблокирован с 27.12.2026):** reverse SSH-туннель `exit → relay 127.0.0.1:2443` перестал работать после перезагрузки обоих серверов `06:51 UTC` — прямой TCP-payload (SSH banner, HTTP 80, TLS 443/2022/2088/2443) между `104.143.201.3` и `89.125.17.44` дропается на маршруте в обе стороны (см. `docs/ANTI_PATTERNS.md` №13).
+> **Устаревшие upstream (заблокированы 27.12.2026):**
+> - Reverse SSH-туннель `exit → relay 127.0.0.1:2443`: прямой TCP-payload (SSH banner, HTTP 80, TLS 443/2022/2088/2443) между `104.143.201.3` и `89.125.17.44` дропается в обе стороны (`docs/ANTI_PATTERNS.md` №13).
+> - Cloudflare WS (`izinet.online`) и клиентский пул Gcore (`92.223.84.253`): попадают под 16КБ-лимит ТСПУ (`docs/ANTI_PATTERNS.md` №15).
 
 Клиент видит **89.125.17.44 (Амстердам)**, хотя подключается к московскому relay.
 
@@ -36,7 +38,7 @@ relay xray inbounds (10443–10446)
 | Решение | Причина |
 |---|---|
 | `MSK_AMS` — первый линк подписки | Это единственный профиль, который гарантированно проходит через московский relay и даёт exit IP |
-| Cloudflare WS TLS (`izinet.online:443/izinet-ws`) для `cascade-exit` | Основной upstream с 27.12.2026: прямой TCP-payload (SSH/HTTP/TLS) между `104.143.201.3` и `89.125.17.44` блокируется в обе стороны; Cloudflare CDN проходит чисто (`HTTP 200`) |
+| Gcore CDN Anycast WS TLS (`92.223.84.84:443/izinet-ws`, `SNI/Host: cdn.izinet.online`, `fp=firefox`) | Основной рабочий upstream с 27.12.2026: обходит и блокировку прямого TCP Relay↔Exit (№13), и 16КБ-лимит ТСПУ на Cloudflare `izinet.online` / Gcore `92.223.84.253` (№15) |
 | Reverse SSH tunnel exit→relay `127.0.0.1:2443` *(заблокирован с 27.12.2026)* | Ранее обходил блокировку прямого TLS; с 27.12.2026 зависает на SSH banner exchange. В `izinet-relay-tunnel.service` добавлены `-o BatchMode=yes -o ConnectTimeout=15`, чтобы юнит не зависал |
 | `tcpSettings.header.type=none` на exit 2443 | Reality + `xtls-rprx-vision` несовместим с TCP HTTP header. С `http` relay получает ASCII `H` вместо VLESS |
 | `RELAY_CASCADE` в Supabase | Реальная строка настроек; `***` в старом коде был багом, из-за которого sync/подписка могли не видеть relay |

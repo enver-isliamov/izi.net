@@ -424,7 +424,7 @@ export default function AdminMaintenance() {
               Обновление московского Relay (ручной fallback, если SSH с Exit заблокирован)
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Кнопка «Обновить всё из GitHub» обновляет Exit и пытается применить скрипты на московский Relay по SSH автоматически. Если прямой канал Exit→Relay блокируется ТСПУ, выполните на Relay (<span className="font-mono text-zinc-300">104.143.201.3</span>) команду вручную:
+              Кнопка «Обновить всё из GitHub» обновляет Exit и пытается применить скрипты на московский Relay по SSH автоматически. Команда ниже работает из коробки без флагов: автоматически настраивает и проверяет (≥64 КБ) каскад Gcore CDN WS (<span className="font-mono text-zinc-300">92.223.84.84</span> / <span className="font-mono text-zinc-300">cdn.izinet.online</span>), а если он уже совпадает — завершается без перезапуска Xray. Выполните на Relay (<span className="font-mono text-zinc-300">104.143.201.3</span>), если прямой SSH Exit→Relay заблокирован:
             </p>
           </div>
           <div className="bg-black/50 border border-amber-500/20 rounded-xl p-3 font-mono text-[11px] text-amber-200 overflow-x-auto whitespace-pre flex items-center justify-between">

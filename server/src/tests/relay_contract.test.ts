@@ -95,26 +95,33 @@ test('deploy: SSH-туннель exit -> relay на месте', () => {
   assert.ok(service.includes('BatchMode=yes'), 'tunnel service без BatchMode=yes');
 });
 
-test('relay cf-ws script: валидация, Cloudflare WS, автооткат и fail-closed baseline', () => {
+test('relay cf-ws script: валидация, Gcore Anycast WS, автооткат и fail-closed baseline', () => {
   const file = 'scripts/apply_relay_cf_cascade.py';
   assert.ok(fs.existsSync(path.join(root, file)), `нет ${file}`);
   const script = read(file);
   assert.ok(script.includes('xray run -test'), 'нет xray run -test перед применением');
-  assert.ok(script.includes('izinet.online'), 'нет домена izinet.online');
+  assert.ok(script.includes('92.223.84.84'), 'дефолтный host должен быть Gcore Anycast 92.223.84.84');
+  assert.ok(script.includes('cdn.izinet.online'), 'дефолтный SNI/Host должен быть cdn.izinet.online');
   assert.ok(script.includes('/izinet-ws'), 'нет пути /izinet-ws');
   assert.ok(script.includes('shutil.copy2(backup_path, config_path)'), 'нет отката из бэкапа');
   assert.ok(!script.includes('subprocess.run(["systemctl", "restart", "xray"], check=True)'), 'systemctl restart не должен падать по check=True до rollback()');
   assert.ok(script.includes('direct relay IP baseline unavailable'), 'нет fail-closed отказа при недоступном direct_ip');
+  assert.ok(script.includes('fingerprint: str = "firefox"'), 'дефолтный fingerprint должен быть firefox (Антипаттерн №14)');
+  assert.ok(script.includes('min_probe_bytes'), 'нет проверки объёма ≥64KB против 16КБ-лимита ТСПУ');
 });
 
-test('adminTests и update.sh: диагностика каскада и BatchMode=yes для SSH на relay', () => {
+test('adminTests, update.sh и sync_relay_clients.py: Gcore WS, каскад-хук и BatchMode=yes', () => {
   const adminTests = read('server/src/routes/adminTests.ts');
   assert.ok(adminTests.includes('Каскад и Relay'), 'нет группы «Каскад и Relay» в adminTests.ts');
-  assert.ok(adminTests.includes('probeWsUpgrade'), 'нет проверки Cloudflare WS upgrade в adminTests.ts');
+  assert.ok(adminTests.includes('cascade-ws-gcore'), 'нет проверки Gcore CDN WS-шлюза cascade-ws-gcore в adminTests.ts');
+  assert.ok(adminTests.includes('probeWsUpgrade'), 'нет проверки CDN WS upgrade в adminTests.ts');
   assert.ok(adminTests.includes('probeSshBanner'), 'нет проверки SSH-баннера Exit→Relay в adminTests.ts');
-  assert.ok(adminTests.includes('checkExitCascadeInbound'), 'нет проверки exit inbound :2443 в adminTests.ts');
+  assert.ok(adminTests.includes('checkExitCascadeInboundForExit'), 'проверка exit inbound :2443 должна быть привязана к настроенному exit-серверу');
   const update = read('update.sh');
   assert.ok(update.includes('BatchMode=yes'), 'в update.sh нет -o BatchMode=yes для SSH на relay');
+  assert.ok(update.includes('apply_relay_cf_cascade.py'), 'update.sh не запускает apply_relay_cf_cascade.py на relay');
+  const sync = read('scripts/sync_relay_clients.py');
+  assert.ok(sync.includes("'BatchMode=yes'"), 'в sync_relay_clients.py нет BatchMode=yes для SSH на relay');
 });
 
 test('geo-routing: RU direct на relay и hook в update.sh', () => {

@@ -233,6 +233,7 @@ test('buildRelayConfig: ws-tls outbound без flow и allowInsecure с сохр
   assert.equal(outbound.streamSettings.security, 'tls');
   assert.deepEqual(outbound.streamSettings.tlsSettings.alpn, ['http/1.1']);
   assert.equal(outbound.streamSettings.tlsSettings.serverName, 'izinet.online');
+  assert.equal(outbound.streamSettings.tlsSettings.fingerprint, 'firefox');
   assert.equal('allowInsecure' in outbound.streamSettings.tlsSettings, false);
   assert.equal(outbound.streamSettings.wsSettings.path, '/izinet-ws');
   assert.equal(outbound.streamSettings.wsSettings.host, 'izinet.online');

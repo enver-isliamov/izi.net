@@ -188,7 +188,7 @@ def sync_to_relay():
         return 1
 
     ssh_cmd = [
-        'ssh', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=10',
+        'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=no', '-o', 'ConnectTimeout=10',
         '-p', RELAY_PORT, f'{RELAY_USER}@{relay_host}', f'python3 -c "{REMOTE_PY}"',
     ]
     proc = subprocess.Popen(
