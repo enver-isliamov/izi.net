@@ -139,6 +139,50 @@ class ApplyRelayCfCascadeTest(unittest.TestCase):
         )
         self.assertNotIn("fingerprint", ob_none["streamSettings"]["tlsSettings"])
 
+    def test_default_gcore_anycast_and_custom_host_sni_resolution(self):
+        cleared_env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith("CASCADE_WS_")
+        }
+        with (
+            mock.patch.dict(os.environ, cleared_env, clear=True),
+            mock.patch.object(sys, "argv", ["apply_relay_cf_cascade.py"]),
+        ):
+            parsed = mod.parse_args()
+            host, sni, ws_host, ws_path, port, uuid, _, fp, _ = mod.validate_args(parsed)
+            self.assertEqual(host, "92.223.84.84")
+            self.assertEqual(sni, "cdn.izinet.online")
+            self.assertEqual(ws_host, "cdn.izinet.online")
+            self.assertEqual(ws_path, "/izinet-ws")
+            self.assertEqual(port, 443)
+            self.assertEqual(uuid, mod.DEFAULT_UUID)
+            self.assertEqual(fp, "firefox")
+            ob = mod.build_cf_ws_outbound(host, port, uuid, sni, ws_host, ws_path, fp)
+            self.assertEqual(ob["settings"]["vnext"][0]["address"], "92.223.84.84")
+            self.assertEqual(ob["streamSettings"]["tlsSettings"]["serverName"], "cdn.izinet.online")
+            self.assertEqual(ob["streamSettings"]["wsSettings"], {"path": "/izinet-ws", "host": "cdn.izinet.online"})
+
+        with (
+            mock.patch.dict(os.environ, cleared_env, clear=True),
+            mock.patch.object(sys, "argv", ["apply_relay_cf_cascade.py", "--host", "example.cdn.net"]),
+        ):
+            parsed = mod.parse_args()
+            host, sni, ws_host, *_ = mod.validate_args(parsed)
+            self.assertEqual(host, "example.cdn.net")
+            self.assertEqual(sni, "example.cdn.net")
+            self.assertEqual(ws_host, "example.cdn.net")
+
+        with (
+            mock.patch.dict(os.environ, cleared_env, clear=True),
+            mock.patch.object(sys, "argv", ["apply_relay_cf_cascade.py", "--host", "92.223.84.85"]),
+        ):
+            parsed = mod.parse_args()
+            host, sni, ws_host, *_ = mod.validate_args(parsed)
+            self.assertEqual(host, "92.223.84.85")
+            self.assertEqual(sni, "cdn.izinet.online")
+            self.assertEqual(ws_host, "cdn.izinet.online")
+
 
 if __name__ == "__main__":
     unittest.main()

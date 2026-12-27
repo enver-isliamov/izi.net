@@ -24,7 +24,9 @@ import sys
 import time
 
 DEFAULT_CONFIG = "/usr/local/etc/xray/config.json"
-DEFAULT_HOST = "izinet.online"
+DEFAULT_HOST = "92.223.84.84"
+DEFAULT_SNI = "cdn.izinet.online"
+DEFAULT_WS_HOST = "cdn.izinet.online"
 DEFAULT_PORT = 443
 DEFAULT_PATH = "/izinet-ws"
 DEFAULT_UUID = "4a668db8-1558-4d46-9ff5-99487dc6632b"
@@ -44,7 +46,7 @@ ALLOWED_FINGERPRINTS = ("", "none", "chrome", "firefox", "safari", "ios", "edge"
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Переключение outbound cascade-exit на VLESS + WS + TLS через Cloudflare CDN"
+        description="Переключение outbound cascade-exit на VLESS + WS + TLS через CDN (по умолчанию Gcore Anycast 92.223.84.84 / cdn.izinet.online)"
     )
     parser.add_argument("--config", default=os.environ.get("XRAY_CONFIG", DEFAULT_CONFIG))
     parser.add_argument("--host", default=os.environ.get("CASCADE_WS_HOST", DEFAULT_HOST))
@@ -97,10 +99,25 @@ def is_ipv4(value: str) -> bool:
         return False
 
 
+def is_ip_literal(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip())
+        return True
+    except Exception:
+        return False
+
+
 def validate_args(args) -> tuple[str, str, str, str, int, str, int, str, str]:
     host = (args.host or "").strip()
-    sni = (args.sni or "").strip() or host
-    ws_host = (args.ws_host or "").strip() or sni
+    raw_sni = (args.sni or "").strip()
+    if raw_sni:
+        sni = raw_sni
+    elif is_ip_literal(host):
+        # IP literal cannot be used as TLS SNI; fall back to DEFAULT_SNI (cdn.izinet.online).
+        sni = DEFAULT_SNI
+    else:
+        sni = host
+    ws_host = (args.ws_host or "").strip() or (DEFAULT_WS_HOST if sni == DEFAULT_SNI else sni)
     ws_path = (args.path or "").strip()
     uuid = (args.uuid or "").strip()
     fingerprint = (getattr(args, "fingerprint", "firefox") or "").strip().lower()
@@ -321,7 +338,7 @@ def main() -> int:
 
     already_matches = existing == desired
     if already_matches and not args.force:
-        print("cascade-exit already uses Cloudflare WS; no restart")
+        print("cascade-exit already matches desired CDN WS config; no restart")
         return 0
 
     backup_path = f"{config_path}.bak.cfws.{datetime.datetime.now().strftime('%Y%m%d-%H%M%S')}"
@@ -403,7 +420,7 @@ def main() -> int:
         rollback(backup_path, config_path)
         return 1
 
-    print("Cloudflare WS cascade is active and verified")
+    print("CDN WS cascade is active and verified")
     return 0
 
 

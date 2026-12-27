@@ -299,14 +299,23 @@ router.get('/tests', adminOnly, async (_req, res) => {
     push('Каскад и Relay', 'exit-inbound-2443', 'Exit inbound :2443 (header.type и клиент)',
       exitCheck.status, exitCheck.detail);
 
+    const gcoreWsUrl = process.env.CASCADE_GCORE_WS_URL || 'https://cdn.izinet.online/izinet-ws';
+    const gcoreConnectHost = process.env.CASCADE_GCORE_CONNECT_HOST !== undefined
+      ? process.env.CASCADE_GCORE_CONNECT_HOST.trim()
+      : (process.env.CASCADE_GCORE_WS_URL ? '' : '92.223.84.84');
     const wsUrl = process.env.CASCADE_WS_URL || 'https://izinet.online/izinet-ws';
-    const [wsRes, sshRes, snapshot] = await Promise.all([
+    const [gcoreRes, wsRes, sshRes, snapshot] = await Promise.all([
+      probeWsUpgrade(gcoreWsUrl, 6000, gcoreConnectHost ? { connectHost: gcoreConnectHost } : undefined),
       probeWsUpgrade(wsUrl, 6000),
       relay?.ip ? probeSshBanner(relay.ip, relay.port || 48390, 4000) : Promise.resolve(null),
       Promise.resolve().then(() => readHostCascadeSnapshot()),
     ]);
 
-    const wsCls = classifyWsUpgradeResult(wsRes);
+    const gcoreCls = classifyWsUpgradeResult(gcoreRes, 'Gcore CDN');
+    push('Каскад и Relay', 'cascade-ws-gcore', 'Gcore CDN WS-шлюз каскада (/izinet-ws)',
+      gcoreCls.status, `${gcoreWsUrl}${gcoreConnectHost ? ` (${gcoreConnectHost})` : ''} → ${gcoreCls.detail}`, gcoreRes.ms);
+
+    const wsCls = classifyWsUpgradeResult(wsRes, 'Cloudflare');
     push('Каскад и Relay', 'cascade-ws-public', 'Cloudflare WS-шлюз (/izinet-ws)',
       wsCls.status, `${wsUrl} → ${wsCls.detail}`, wsRes.ms);
 
@@ -333,7 +342,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         `izinet-ws=${snapshot.wsService}, port8080=${snapshot.wsPort8080 ? 'open' : 'closed'}, nginx=${snapshot.nginxService}, location /izinet-ws=${snapshot.nginxWsLocation ? 'yes' : 'no'}, ${wsCfgInfo}`
       );
 
-      const wsPublicOk = wsRes.upgraded || wsRes.statusCode === 101;
+      const wsPublicOk = gcoreRes.upgraded || gcoreRes.statusCode === 101 || wsRes.upgraded || wsRes.statusCode === 101;
       let tunnelSyncStatus: TestStatus = 'ok';
       if (snapshot.syncTimer !== 'active') {
         tunnelSyncStatus = 'warn';
@@ -342,7 +351,7 @@ router.get('/tests', adminOnly, async (_req, res) => {
         tunnelSyncStatus = !wsPublicOk && relay?.tunnel ? 'fail' : 'warn';
       }
       const tunnelNote = snapshot.tunnelService !== 'active' && wsPublicOk
-        ? ' (Cloudflare WS работает, SSH-туннель — резерв)'
+        ? ' (CDN WS каскад работает, SSH-туннель — резерв)'
         : '';
       push(
         'Каскад и Relay',

@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import https from 'node:https';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import {
   checkExitCascadeInbound,
   checkExitCascadeInboundForExit,
@@ -8,6 +13,7 @@ import {
   classifyWsUpgradeResult,
   parseHostCascadeSnapshot,
   probeSshBanner,
+  probeWsUpgrade,
 } from '../utils/cascadeDiag';
 
 function startTempServer(handler: (socket: net.Socket) => void): Promise<{ server: net.Server; port: number; close: () => Promise<void> }> {
@@ -228,4 +234,74 @@ test('checkExitCascadeInboundForExit: выбирает только настро
   assert.equal(customPort.status, 'fail');
   assert.ok(customPort.detail.includes('Amsterdam Local'));
   assert.ok(customPort.detail.includes(':2444'));
+});
+
+test('probeWsUpgrade: connectHost + servername проходит валидацию SAN и падает при несовпадении', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'izinet-ws-test-'));
+  const keyPath = path.join(tmpDir, 'key.pem');
+  const certPath = path.join(tmpDir, 'cert.pem');
+  const sockets = new Set<net.Socket>();
+  let server: https.Server | null = null;
+
+  try {
+    execFileSync(
+      'openssl',
+      [
+        'req', '-x509', '-nodes', '-newkey', 'rsa:2048', '-days', '1',
+        '-keyout', keyPath, '-out', certPath,
+        '-subj', '/CN=cdn.izinet.online',
+        '-addext', 'subjectAltName=DNS:cdn.izinet.online',
+      ],
+      { stdio: 'ignore' }
+    );
+    const key = fs.readFileSync(keyPath);
+    const cert = fs.readFileSync(certPath);
+
+    server = https.createServer({ key, cert }, (_req, res) => {
+      res.writeHead(400);
+      res.end('expected upgrade');
+    });
+    server.on('connection', (sock) => {
+      sockets.add(sock);
+      sock.on('close', () => sockets.delete(sock));
+    });
+    server.on('upgrade', (req, socket) => {
+      assert.equal(req.headers.host?.split(':')[0], 'cdn.izinet.online');
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
+    });
+
+    const port = await new Promise<number>((resolve, reject) => {
+      server!.on('error', reject);
+      server!.listen(0, '127.0.0.1', () => {
+        const addr = server!.address();
+        if (!addr || typeof addr === 'string') {
+          reject(new Error('unexpected https server address'));
+          return;
+        }
+        resolve(addr.port);
+      });
+    });
+
+    const okRes = await probeWsUpgrade(`https://cdn.izinet.online:${port}/izinet-ws`, 2000, {
+      connectHost: '127.0.0.1',
+      ca: cert,
+    });
+    assert.equal(okRes.upgraded, true);
+    assert.equal(okRes.statusCode, 101);
+    assert.equal(classifyWsUpgradeResult(okRes, 'Gcore CDN').status, 'ok');
+
+    const badRes = await probeWsUpgrade(`https://wrong.izinet.online:${port}/izinet-ws`, 2000, {
+      connectHost: '127.0.0.1',
+      ca: cert,
+    });
+    assert.equal(badRes.upgraded, false);
+    assert.equal(badRes.statusCode, 0);
+    assert.ok(badRes.error, 'ожидалась ошибка проверки TLS SAN для wrong.izinet.online');
+  } finally {
+    for (const s of sockets) s.destroy();
+    if (server) {
+      await new Promise<void>((res) => server!.close(() => res()));
+    }
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

@@ -141,10 +141,19 @@ export function classifySshBannerResult(
   };
 }
 
+export interface WsUpgradeProbeOptions {
+  connectHost?: string;
+  ca?: string | Buffer;
+}
+
 /**
- * Выполняет HTTPS WebSocket Upgrade запрос к публичному шлюзу Cloudflare WS (/izinet-ws).
+ * Выполняет HTTPS WebSocket Upgrade запрос к публичному шлюзу CDN WS (/izinet-ws).
  */
-export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgradeProbeResult> {
+export function probeWsUpgrade(
+  urlStr: string,
+  timeoutMs = 6000,
+  options?: WsUpgradeProbeOptions
+): Promise<WsUpgradeProbeResult> {
   const started = Date.now();
   return new Promise((resolve) => {
     let settled = false;
@@ -162,9 +171,12 @@ export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgr
       return;
     }
 
+    const connectHost = options?.connectHost?.trim() || parsed.hostname;
     const req = https.request(
       {
-        hostname: parsed.hostname,
+        hostname: connectHost,
+        servername: parsed.hostname,
+        ...(options?.ca ? { ca: options.ca } : {}),
         port: parsed.port ? Number(parsed.port) : 443,
         path: `${parsed.pathname}${parsed.search}`,
         method: 'GET',
@@ -220,11 +232,11 @@ export function probeWsUpgrade(urlStr: string, timeoutMs = 6000): Promise<WsUpgr
   });
 }
 
-export function classifyWsUpgradeResult(res: WsUpgradeProbeResult): { status: DiagStatus; detail: string } {
+export function classifyWsUpgradeResult(res: WsUpgradeProbeResult, providerLabel = 'CDN'): { status: DiagStatus; detail: string } {
   if (res.upgraded || res.statusCode === 101) {
     return {
       status: 'ok',
-      detail: 'HTTP 101 Switching Protocols — Cloudflare, Nginx и izinet-ws принимают WebSocket',
+      detail: `HTTP 101 Switching Protocols — ${providerLabel}, Nginx и izinet-ws принимают WebSocket`,
     };
   }
   if (res.error || res.statusCode === 0) {
@@ -236,13 +248,13 @@ export function classifyWsUpgradeResult(res: WsUpgradeProbeResult): { status: Di
   if (res.statusCode === 400) {
     return {
       status: 'warn',
-      detail: 'HTTP 400 — Xray WS ответил, но WebSocket upgrade отклонён (проверьте WebSockets в Cloudflare и Upgrade-заголовки Nginx)',
+      detail: `HTTP 400 — Xray WS ответил, но WebSocket upgrade отклонён (проверьте WebSockets в ${providerLabel} и Upgrade-заголовки Nginx)`,
     };
   }
   if (res.statusCode === 403) {
     return {
       status: 'fail',
-      detail: 'HTTP 403 — запрос заблокирован Cloudflare WAF/правилами безопасности',
+      detail: `HTTP 403 — запрос заблокирован ${providerLabel} WAF/правилами безопасности`,
     };
   }
   if (res.statusCode === 404 || res.statusCode === 200) {
